@@ -86,12 +86,14 @@ def main():
         mt_p = os.path.join(d, "riot_match.json")
         vid = os.path.join(d, os.path.basename(d) + ".mp4")
         if all(os.path.exists(p) for p in (tl_p, mt_p, vid)):
-            # El campeón viaja en la tupla a propósito: usar `m` dentro del
+            # Tu equipo viaja en la tupla a propósito: usar `m` dentro del
             # segundo bucle leía el valor que quedó del primero (Python no acota
             # las variables al bucle), así que se comparaba contra el campeón de
             # otra partida y se saltaban las 17.
             partidas.append((os.path.basename(d), vid, mt_p, tl_p,
-                             m["video_offset"], m.get("champion")))
+                             m["video_offset"],
+                             next((p["team_id"] for p in m.get("participants") or []
+                                   if p.get("is_self")), None)))
 
     if not partidas:
         raise SystemExit("no hay partidas con vídeo, timeline y desplazamiento medido")
@@ -108,7 +110,7 @@ def main():
         os.makedirs(f"{a.out}/labels/{sub}", exist_ok=True)
 
     n_img = n_lab = n_muertos = 0
-    for nombre, vid, mt_p, tl_p, offset, mi_campeon in partidas:
+    for nombre, vid, mt_p, tl_p, offset, propio in partidas:
         sub = reparto[nombre]
         mt = json.load(open(mt_p, encoding="utf-8"))
         tl = json.load(open(tl_p, encoding="utf-8"))
@@ -122,10 +124,8 @@ def main():
         # Ese fallo de una línea hundía la cobertura del detector del 90% al 35%
         # en las partidas de lado rojo, y como son ~la mitad, el total se quedaba
         # clavado en 51% por muchos datos que se le echaran.
-        propio = next((p["teamId"] for p in mt["info"]["participants"]
-                       if p["championName"] == mi_campeon), None)
         if propio is None:
-            print(f"  {nombre}: no encuentro a {mi_campeon}, se salta", flush=True)
+            print(f"  {nombre}: no se sabe qué jugador eres, se salta", flush=True)
             continue
 
         for minuto, fr_api in enumerate(tl["info"]["frames"]):

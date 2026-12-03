@@ -1117,7 +1117,9 @@ fn impacto(
 // los puestos guardados con la v1 podían dejar 2º al que más aportó.
 // v3 (2026-10-19): las ejecuciones (killerId 0) restan a quien muere; antes
 // costaban 0 y el WPA guardado de quien las sufría salía inflado.
-pub const IMPACT_BACKFILL_V: u32 = 3;
+// v4 (2026-12-02): repone el `is_self` de los marcadores rehechos comparando
+// nombres, que con «Maestro Yi» o «K'Sante» se quedaban sin él.
+pub const IMPACT_BACKFILL_V: u32 = 4;
 
 /// Rellena el puesto de impacto de las partidas viejas, sin tocar la API.
 ///
@@ -1164,6 +1166,12 @@ pub async fn impact_backfill(app: &tauri::AppHandle) {
         // usuario puede haber comentado o marcado algo desde entonces.
         let _ = crate::storage::modificar(&m.id, |meta| {
             meta.impact_backfill_v = IMPACT_BACKFILL_V;
+            if !meta.participants.iter().any(|p| p.is_self) {
+                let yo = crate::jugador::indice(meta, &details.info.participants);
+                if let Some(p) = yo.and_then(|i| meta.participants.get_mut(i)) {
+                    p.is_self = true;
+                }
+            }
             impacto(meta, &tl, &details.info);
         });
         hechas += 1;
@@ -2161,7 +2169,7 @@ pub(crate) fn rol_de(p: &ParticipantDto) -> String {
 }
 
 /// Rellena los `participants` de una partida YA sincronizada (riot_match_id conocido), usando ese ID
-/// directamente (sin necesidad del riot id del jugador). Marca is_self por campeón. Para backfill de
+/// directamente (sin necesidad del riot id del jugador). Quién eres lo dice `jugador`. Para backfill de
 /// partidas antiguas que se sincronizaron antes de existir el scoreboard.
 pub async fn backfill_participants(
     match_id: &str,
@@ -2184,11 +2192,7 @@ pub async fn backfill_participants(
         api.set_platform(&p);
     }
     let details = details_for(&api, match_id, &rid).await?;
-    let self_idx = details
-        .info
-        .participants
-        .iter()
-        .position(|p| p.championName == metadata.champion);
+    let self_idx = crate::jugador::indice(&metadata, &details.info.participants);
     metadata.participants = details
         .info
         .participants

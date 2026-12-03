@@ -1032,6 +1032,16 @@ pub fn spawn_processing(app: &tauri::AppHandle, match_id: &str) -> Result<(), St
         );
     }
 
+    // Quién eres se lo dice la app: el script comparaba el nombre visible del
+    // campeón con el id de Riot y moría con «Maestro Yi» o «K'Sante».
+    let Some(yo) = crate::storage::load_raw_match(match_id)
+        .and_then(|raw| serde_json::from_str::<crate::riot_api::MatchDto>(&raw).ok())
+        .and_then(|m| crate::jugador::participant_id(&meta, &m.info.participants))
+    else {
+        soltar(match_id);
+        return Err("No se sabe cuál de los diez jugadores eres en esta partida.".into());
+    };
+
     // El ffmpeg EMPAQUETADO, no el del PATH. El script llamaba a `ffmpeg` y
     // `ffprobe` por su nombre: aquí funcionaba porque están instalados a mano y
     // en cualquier otra máquina moría en el primer segundo. `ffprobe` además ni
@@ -1056,6 +1066,8 @@ pub fn spawn_processing(app: &tauri::AppHandle, match_id: &str) -> Result<(), St
         cmd.arg(script)
             .arg("--match")
             .arg(&dir_s)
+            .arg("--yo")
+            .arg(yo.to_string())
             .arg("--modelo")
             .arg(modelo)
             .arg("--ffmpeg")

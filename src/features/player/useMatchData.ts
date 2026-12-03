@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { idCampeon } from "../../core/campeones";
 import {
   getGoldReport,
   getJungleRecords,
@@ -64,7 +65,7 @@ export const useJungleRoute = (matchId: string | null) =>
 /** Récords de primer clear de la hoja comunitaria para un campeón y parche. */
 export const useJungleRecords = (champion: string | null, patch: string | null) =>
   useCached<JungleRecords>(champion && `records:${champion}:${patch ?? ""}`, () =>
-    getJungleRecords(champion as string, patch)
+    getJungleRecords(idCampeon(champion as string), patch)
   );
 
 export const useGoldReport = (matchId: string | null) =>

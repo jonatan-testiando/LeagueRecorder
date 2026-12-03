@@ -211,7 +211,7 @@ pub async fn get_gold_report(match_id: String) -> GoldResponse {
             return resp("no_riot", None);
         };
         let Ok(meta) = crate::storage::get_match_metadata(&match_id) else { return resp("no_riot", None) };
-        let Some(idx) = m.info.participants.iter().position(|p| p.championName == meta.champion) else {
+        let Some(idx) = crate::jugador::indice(&meta, &m.info.participants) else {
             return resp("no_riot", None);
         };
         let pid = idx as i32 + 1;

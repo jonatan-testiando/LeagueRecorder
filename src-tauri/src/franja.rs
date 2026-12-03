@@ -174,10 +174,10 @@ fn de_partida(match_id: &str, from: f64, to: f64) -> EpisodeStrip {
     };
     let pos = Positions::load(match_id);
     // El jugador grabado: el del minimapa si se leyó (es a quien siguen los
-    // episodios del vídeo), y si no, por el campeón, como las oleadas.
+    // episodios del vídeo), y si no, el de la partida, como las oleadas.
     let pid = match &pos {
         Some(p) => Some(p.self_participant_id),
-        None => m.info.participants.iter().position(|p| p.championName == meta.champion).map(|i| i as i32 + 1),
+        None => crate::jugador::participant_id(&meta, &m.info.participants),
     };
     let Some(pid) = pid.filter(|p| *p >= 1 && (*p as usize) <= m.info.participants.len()) else {
         return estado("no_riot");

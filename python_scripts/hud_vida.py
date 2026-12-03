@@ -295,7 +295,9 @@ def main():
     con_barra = sum(1 for v in vidas if v > 0) / max(1, len(vidas))
     efectos.sort(key=lambda e: e["t"])
     salida = {
-        "v": 1,
+        # v2: los rivales llegan bien aunque el campeón propio se llame distinto
+        # en el idioma del cliente (ver `hud::sin_rivales`).
+        "v": 2,
         "fps": FPS,
         "width": VW,
         "height": VH,

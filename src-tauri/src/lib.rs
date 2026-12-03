@@ -37,6 +37,7 @@ mod barras;
 mod clics;
 mod hands;
 mod jugadas;
+mod jugador;
 mod jungle_records;
 mod jungle_route;
 mod lcu;

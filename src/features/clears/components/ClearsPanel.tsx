@@ -20,7 +20,7 @@ import {
 } from "../../../core/tauri-ipc";
 import { useAppStore, useMatches } from "../../../store/useAppStore";
 import { Pasos, SEIS, enlaceExterno, pasosTuyos } from "../../player/components/JungleRecord";
-import { claveCampeon, idCampeon } from "../campeones";
+import { claveCampeon, idCampeon } from "../../../core/campeones";
 import "../../player/components/JungleRecord.css";
 import "./ClearsPanel.css";
 
@@ -132,7 +132,7 @@ export const ClearsPanel: React.FC = () => {
     for (const g of rutas ?? []) {
       const r = g.route;
       if (!r.full_clear || r.first_clear_end == null || r.agreement < JUNGLE_AGREEMENT_MIN) continue;
-      const k = claveCampeon(g.champion);
+      const k = claveCampeon(idCampeon(g.champion));
       por.set(k, [...(por.get(k) ?? []), g]);
     }
     const out = new Map<string, Tuyo>();

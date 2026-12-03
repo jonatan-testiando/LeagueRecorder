@@ -1300,11 +1300,10 @@ mod regression {
             ) else { continue };
             let m: serde_json::Value = serde_json::from_str(&m).unwrap();
             let tl: TimelineDto = serde_json::from_str(&t).unwrap();
-            let meta: serde_json::Value = serde_json::from_str(&meta).unwrap();
+            let meta: crate::storage::MatchMetadata = serde_json::from_str(&meta).unwrap();
             let ps: Vec<ParticipantDto> = serde_json::from_value(m["info"]["participants"].clone()).unwrap();
-            let champ = meta["champion"].as_str().unwrap_or("");
-            let Some(idx) = ps.iter().position(|p| p.championName == champ) else { continue };
-            let pid = (idx + 1) as i32;
+            let champ = &meta.champion;
+            let Some(pid) = crate::jugador::participant_id(&meta, &ps) else { continue };
             let video = crate::minimap::Positions::load(&id);
             let ws = analyse(&tl, &ps, video.as_ref());
             partidas += 1;

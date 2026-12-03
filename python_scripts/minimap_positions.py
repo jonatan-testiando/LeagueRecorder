@@ -433,6 +433,8 @@ def reanudar(parcial, cabecera):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--match", required=True, help="carpeta de la partida grabada")
+    ap.add_argument("--yo", type=int,
+                    help="tu participantId (1-10); la app lo pasa siempre")
     ap.add_argument("--fps", type=float, default=2.0)
     ap.add_argument("--conf", type=float, default=0.25)
     ap.add_argument("--modelo", default=MODELO)
@@ -469,8 +471,13 @@ def main():
         raise SystemExit("falta el metadata o el desplazamiento del vídeo")
     offset = meta["video_offset"]
 
-    yo_pid = next(i + 1 for i, p in enumerate(mt["info"]["participants"])
-                  if p["championName"] == meta["champion"])
+    # A mano, sin `--yo`, vale el `is_self` del marcador guardado (mismo orden).
+    # Nunca el campeón: el metadata lleva el nombre visible («Maestro Yi») y Riot
+    # el id («MasterYi»).
+    yo_pid = a.yo or next((i + 1 for i, p in enumerate(meta.get("participants") or [])
+                           if p.get("is_self")), None)
+    if yo_pid is None:
+        raise SystemExit("no se sabe qué participante eres: pásalo con --yo")
     mi_equipo = mt["info"]["participants"][yo_pid - 1]["teamId"]
 
     # Resolución real del vídeo: no se asume 1080p.

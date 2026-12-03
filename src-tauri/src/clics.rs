@@ -204,9 +204,9 @@ fn muertes_en_video(m: &MatchMetadata) -> Option<Vec<(f64, f64)>> {
     let off = m.video_offset?;
     let tl: TimelineDto = serde_json::from_str(&crate::storage::load_raw_timeline(&m.id)?).ok()?;
     let det: MatchDto = serde_json::from_str(&crate::storage::load_raw_match(&m.id)?).ok()?;
-    let idx = det.info.participants.iter().position(|p| p.championName == m.champion)?;
+    let pid = crate::jugador::participant_id(m, &det.info.participants)?;
     Some(
-        crate::jungle_route::muertes(&tl, idx as i32 + 1)
+        crate::jungle_route::muertes(&tl, pid)
             .into_iter()
             .map(|(a, b, _)| (a + off, b + off))
             .collect(),

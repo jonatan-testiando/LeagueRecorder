@@ -551,7 +551,7 @@ fn de_partida(match_id: &str) -> WavesReport {
     let (Ok(m), Ok(tl)) = (serde_json::from_str::<MatchDto>(&rm), serde_json::from_str::<TimelineDto>(&rtl)) else {
         return estado("no_riot");
     };
-    let Some(pid) = m.info.participants.iter().position(|p| p.championName == meta.champion).map(|i| i as i32 + 1) else {
+    let Some(pid) = crate::jugador::participant_id(&meta, &m.info.participants) else {
         return estado("no_riot");
     };
     // La ruta de la pestaña de la ruta (caché incluida), no una rehecha aquí.
@@ -728,7 +728,7 @@ mod tests {
             let m: MatchDto = serde_json::from_str(&rm).unwrap();
             let tl: TimelineDto = serde_json::from_str(&rtl).unwrap();
             let meta: crate::storage::MatchMetadata = serde_json::from_str(&rmeta).unwrap();
-            let pid = m.info.participants.iter().position(|p| p.championName == meta.champion).unwrap() as i32 + 1;
+            let pid = crate::jugador::participant_id(&meta, &m.info.participants).unwrap();
             // La ruta como la enseña la app: por la carpeta de partidas de la
             // configuración, que en la máquina del usuario es esta misma. Si
             // no lo es, se rehace aquí con `build` (y la comparación de abajo

@@ -2,7 +2,11 @@
 //
 // Dos modos:
 //   1) One-shot (smoke test):   leaguerec-obs.exe --source monitor --out clip.mp4 --seconds 10
-//   2) Servidor IPC (named pipe): leaguerec-obs.exe --pipe leaguerec-obs
+//   2) Servidor IPC (named pipe): leaguerec-obs.exe --pipe <nombre> --parent <pid>
+//
+// El servidor vive lo que vive su cliente: si la app se cierra o se muere, cierra la
+// grabación (el vídeo queda entero) y sale. Con `--parent` también sale si la app muere
+// sin haber llegado a conectarse, o si el cierre se queda colgado.
 //
 // Protocolo IPC: mensajes JSON delimitados por '\n' sobre \\.\pipe\<nombre>.
 //   -> {"cmd":"start","source":"game","window":"...","out":"C:\\...\\clip.mp4","fps":60,"cqp":23,
@@ -37,6 +41,29 @@ void log_handler(int level, const char *format, va_list args, void *) {
     else if (level <= LOG_WARNING) tag = "WARN";
     else if (level >= LOG_DEBUG) tag = "DEBUG";
     fprintf(stderr, "[obs %-5s] %s\n", tag, buf);
+}
+
+// ---- Vigilancia de la app ----------------------------------------------------
+std::atomic<bool> g_conectado{false};
+
+// Lo que se deja al cierre ordenado (dos salidas a 10 s como mucho) antes de forzarlo.
+constexpr DWORD kMargenCierreMs = 30 * 1000;
+
+// Sale cuando muere el proceso de la app. Es un hilo y no un Job Object a propósito: el
+// job mata este proceso en el acto, a media escritura, y el vídeo se queda sin índice.
+void vigilar_padre(DWORD pid) {
+    HANDLE padre = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!padre) {
+        fprintf(stderr, "[leaguerec] la app (pid %lu) ya no existe; salgo\n", pid);
+        TerminateProcess(GetCurrentProcess(), 3);
+        return;
+    }
+    std::thread([padre] {
+        WaitForSingleObject(padre, INFINITE);
+        // Conectado: el pipe roto ya está haciendo que el hilo principal pare y salga.
+        if (g_conectado) Sleep(kMargenCierreMs);
+        TerminateProcess(GetCurrentProcess(), 3);
+    }).detach();
 }
 
 std::string obs_rundir() {
@@ -166,50 +193,53 @@ int run_pipe_server(Recorder &rec, const std::string &pipeName) {
     std::string full = "\\\\.\\pipe\\" + pipeName;
     fprintf(stderr, "[leaguerec] servidor IPC en %s\n", full.c_str());
 
-    bool running = true;
-    while (running) {
-        HANDLE pipe = CreateNamedPipeA(
-            full.c_str(), PIPE_ACCESS_DUPLEX,
-            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-            1, 64 * 1024, 64 * 1024, 0, nullptr);
-        if (pipe == INVALID_HANDLE_VALUE) {
-            fprintf(stderr, "FATAL: CreateNamedPipe falló (%lu)\n", GetLastError());
-            return 1;
-        }
-
-        BOOL connected = ConnectNamedPipe(pipe, nullptr)
-                             ? TRUE
-                             : (GetLastError() == ERROR_PIPE_CONNECTED);
-        if (!connected) {
-            CloseHandle(pipe);
-            continue;
-        }
-        fprintf(stderr, "[leaguerec] cliente conectado\n");
-
-        std::string buf;
-        char chunk[4096];
-        DWORD n = 0;
-        while (running && ReadFile(pipe, chunk, sizeof(chunk), &n, nullptr) && n > 0) {
-            buf.append(chunk, n);
-            size_t pos;
-            while ((pos = buf.find('\n')) != std::string::npos) {
-                std::string line = buf.substr(0, pos);
-                buf.erase(0, pos + 1);
-                if (!line.empty() && line.back() == '\r') line.pop_back();
-                if (line.empty()) continue;
-                std::string resp = handle_command(rec, line, running);
-                resp.push_back('\n');
-                DWORD w = 0;
-                WriteFile(pipe, resp.data(), static_cast<DWORD>(resp.size()), &w, nullptr);
-                if (!running) break;
-            }
-        }
-
-        FlushFileBuffers(pipe);
-        DisconnectNamedPipe(pipe);
-        CloseHandle(pipe);
-        fprintf(stderr, "[leaguerec] cliente desconectado\n");
+    // FIRST_PIPE_INSTANCE: si otro servidor ya usa este nombre, se falla aquí en vez de
+    // dejar que la app acabe hablando con el que no es.
+    HANDLE pipe = CreateNamedPipeA(
+        full.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+        1, 64 * 1024, 64 * 1024, 0, nullptr);
+    if (pipe == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "FATAL: CreateNamedPipe falló (%lu)\n", GetLastError());
+        return 1;
     }
+    if (!ConnectNamedPipe(pipe, nullptr) && GetLastError() != ERROR_PIPE_CONNECTED) {
+        fprintf(stderr, "FATAL: ConnectNamedPipe falló (%lu)\n", GetLastError());
+        CloseHandle(pipe);
+        return 1;
+    }
+    g_conectado = true;
+    fprintf(stderr, "[leaguerec] cliente conectado\n");
+
+    bool running = true;
+    std::string buf;
+    char chunk[4096];
+    DWORD n = 0;
+    while (running && ReadFile(pipe, chunk, sizeof(chunk), &n, nullptr) && n > 0) {
+        buf.append(chunk, n);
+        size_t pos;
+        while ((pos = buf.find('\n')) != std::string::npos) {
+            std::string line = buf.substr(0, pos);
+            buf.erase(0, pos + 1);
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.empty()) continue;
+            std::string resp = handle_command(rec, line, running);
+            resp.push_back('\n');
+            DWORD w = 0;
+            WriteFile(pipe, resp.data(), static_cast<DWORD>(resp.size()), &w, nullptr);
+            if (!running) break;
+        }
+    }
+
+    // Un solo cliente por servidor. Antes se esperaba a otro SIN parar la grabación: si la
+    // app moría a media partida, este proceso seguía grabando para nadie y la app reabierta
+    // se conectaba a él y no podía grabar nada más. Al volver, main() hace stop() y sale.
+    if (running)
+        fprintf(stderr, "[leaguerec] la app se ha ido sin despedirse; cierro la grabación\n");
+    else
+        FlushFileBuffers(pipe); // que lea la respuesta al "shutdown"
+    DisconnectNamedPipe(pipe);
+    CloseHandle(pipe);
     return 0;
 }
 
@@ -256,6 +286,7 @@ int main(int argc, char **argv) {
     base_set_log_handler(log_handler, nullptr);
 
     std::string pipeName;
+    DWORD parentPid = 0;
     OneShot one;
     auto next = [&](int &i) -> std::string {
         return (i + 1 < argc) ? std::string(argv[++i]) : std::string();
@@ -263,6 +294,7 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--pipe")          pipeName = next(i);
+        else if (a == "--parent")   parentPid = std::strtoul(next(i).c_str(), nullptr, 10);
         else if (a == "--source")   one.cfg.source = next(i);
         else if (a == "--window")   one.cfg.window = next(i);
         else if (a == "--class")    one.cfg.cls = next(i);
@@ -280,6 +312,8 @@ int main(int argc, char **argv) {
         one.cfg.out = "leaguerec-smoke.mp4";
     if (one.cfg.source.empty())
         one.cfg.source = "monitor";
+
+    if (parentPid) vigilar_padre(parentPid);
 
     Recorder rec;
     std::string err;

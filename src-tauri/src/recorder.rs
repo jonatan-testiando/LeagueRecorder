@@ -15,8 +15,6 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Instant;
 
-/// Nombre del named pipe (debe coincidir con el que pasamos al server con `--pipe`).
-const PIPE_NAME: &str = "leaguerec-obs";
 /// Segundos que mantiene el replay buffer en memoria (para clipar la última jugada).
 pub const REPLAY_BUFFER_SECONDS: i32 = 30;
 /// Ventana del cliente 3D de League. Se usa el modo "window_crop": el server captura el monitor y
@@ -191,6 +189,20 @@ fn clamp_canvas(w: u32, h: u32) -> (i32, i32) {
     (w.max(2), h.max(2))
 }
 
+/// Manda grabar al servidor, lanzándolo antes si no hay. Si falla lo descarta.
+fn arrancar(guard: &mut Option<ObsClient>, cfg: &StartConfig) -> Result<(), String> {
+    if guard.is_none() {
+        let paths = resolve_obs_paths()?;
+        *guard = Some(ObsClient::spawn_and_connect(&paths.exe, &paths.rundir, &paths.deps_bin)?);
+    }
+    let r = guard.as_mut().map(|c| c.start(cfg)).unwrap_or_else(|| Err("sin servidor".into()));
+    if let Err(e) = r {
+        *guard = None;
+        return Err(format!("No se pudo iniciar la grabación libobs: {e}"));
+    }
+    Ok(())
+}
+
 /// Inicia la grabación del juego. Lanza el servidor libobs si aún no está vivo.
 pub fn start_recording(
     match_id: &str,
@@ -212,12 +224,6 @@ pub fn start_recording(
         .to_string();
 
     let mut guard = state.client.lock().unwrap();
-    if guard.is_none() {
-        let paths = resolve_obs_paths()?;
-        let client =
-            ObsClient::spawn_and_connect(&paths.exe, &paths.rundir, &paths.deps_bin, PIPE_NAME)?;
-        *guard = Some(client);
-    }
 
     let (width, height) = canvas_size(settings);
     let cfg = StartConfig {
@@ -233,12 +239,18 @@ pub fn start_recording(
         ..Default::default()
     };
 
-    let client = guard.as_mut().unwrap();
-    if let Err(e) = client.start(&cfg) {
-        // El server pudo haber muerto; lo descartamos para que se relance en el próximo intento.
-        *guard = None;
-        return Err(format!("No se pudo iniciar la grabación libobs: {e}"));
+    // El servidor se reutiliza de una partida a otra. Si falla con el que ya había (murió entre
+    // partidas, o se quedó en un estado raro), se prueba con uno recién lanzado: a la partida solo
+    // se le pide grabar una vez, y sin esto se quedaba sin vídeo.
+    let reutilizado = guard.is_some();
+    if let Err(e) = arrancar(&mut guard, &cfg) {
+        if !reutilizado {
+            return Err(e);
+        }
+        eprintln!("{e}; se reintenta con un servidor nuevo.");
+        arrancar(&mut guard, &cfg)?;
     }
+    let client = guard.as_mut().ok_or("el servidor de grabación no está")?;
 
     // Además de la grabación continua, arrancamos el replay buffer (concurrente, encoders
     // compartidos) para poder clipar los últimos segundos con save_replay(). Best-effort.

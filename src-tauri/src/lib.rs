@@ -50,6 +50,7 @@ mod pressure;
 mod pressure_value;
 mod proc;
 mod recorder;
+mod recuperacion;
 pub mod riot_api;
 mod storage;
 mod ddragon_cache;
@@ -108,6 +109,19 @@ fn mostrar_ventana(app: &tauri::AppHandle) {
     if let Err(e) = window.set_focus() {
         eprintln!("Bandeja: no se pudo enfocar la ventana: {e}");
     }
+}
+
+/// Lo que hay que cerrar antes de que muera el proceso, en orden: la partida en
+/// curso (guardada, con su vídeo), el servidor de grabación y los análisis, que
+/// van sin consola y dejarían un Python invisible leyendo el vídeo.
+fn cerrar_todo(app: &tauri::AppHandle, max: std::time::Duration) {
+    if let Some(partida) = app.try_state::<Arc<ActiveMatchState>>() {
+        partida.cerrar_partida(max);
+    }
+    if let Some(state) = app.try_state::<Arc<RecorderState>>() {
+        recorder::shutdown_recorder(&state);
+    }
+    minimap::cancelar_todo();
 }
 
 /// ¿Tema claro? El de la configuración o, con «sistema», el de Windows (del
@@ -338,14 +352,17 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "quit" => {
-                        // Cerrar el servidor de grabación (proceso hijo libobs) antes de salir.
-                        if let Some(state) = app.try_state::<Arc<RecorderState>>() {
-                            recorder::shutdown_recorder(&state);
+                        // En otro hilo: guardar la partida tarda lo que tarde en cerrarse
+                        // el vídeo, y usa la ventana (este es su hilo). Escondida ya, para
+                        // quien pulsa «Salir» la app se ha ido.
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.hide();
                         }
-                        // Y el análisis de minimapa, que ahora va sin consola: si no,
-                        // se queda un Python invisible leyendo el vídeo.
-                        minimap::cancelar_todo();
-                        std::process::exit(0);
+                        let app = app.clone();
+                        std::thread::spawn(move || {
+                            cerrar_todo(&app, std::time::Duration::from_secs(30));
+                            std::process::exit(0);
+                        });
                     }
                     "show" => mostrar_ventana(app),
                     _ => {}
@@ -374,8 +391,15 @@ pub fn run() {
             let (l_ult, l_training, l_rec) = listener_deps;
             spawn_keyboard_listener(l_ult, l_training, l_rec, app.handle().clone());
 
+            // El grabador que dejara vivo una versión anterior al morir. En un hilo: está
+            // cerrando su vídeo y puede tardar.
+            std::thread::spawn(obs_client::cerrar_huerfano_antiguo);
+
             // Detección automática de partidas (y, con ella, el entrenamiento en vivo).
             let (rec, active, ult, video, training) = monitor_deps;
+            // Las partidas que se quedaron a medias. La lista se mira ANTES de que el
+            // monitor pueda empezar otra, que también deja su copia ahí.
+            recuperacion::recuperar(app.handle().clone(), recuperacion::pendientes(), Arc::clone(&active));
             spawn_background_monitor(rec, active, ult, video, training, app.handle().clone());
 
             // El cliente de League (LCU): fase de gameflow, gameId y cola. Solo
@@ -572,10 +596,8 @@ pub fn run() {
             }
             // Al cerrar la app, apagamos el servidor de grabación (cierra el proceso hijo libobs).
             if let tauri::RunEvent::Exit = event {
-                if let Some(state) = app_handle.try_state::<Arc<RecorderState>>() {
-                    recorder::shutdown_recorder(&state);
-                }
-                minimap::cancelar_todo();
+                // Menos espera que en «Salir»: aquí el hilo de la ventana está parado.
+                cerrar_todo(app_handle, std::time::Duration::from_secs(10));
             }
         });
 }

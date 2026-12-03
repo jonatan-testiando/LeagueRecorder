@@ -20,7 +20,7 @@ import { useAppStore } from "../../../store/useAppStore";
 import { DiskMeter } from "./DiskMeter";
 import { HotkeyCapture } from "./HotkeyCapture";
 import { getVersion } from "@tauri-apps/api/app";
-import { checkForUpdateNow, getPendingUpdate, installPendingUpdate, onUpdateProgress, onUpdateReady, type PendingUpdate } from "../../../core/updates";
+import { checkForUpdateNow, esPorPartidaEnCurso, getPendingUpdate, installPendingUpdate, onUpdateProgress, onUpdateReady, type PendingUpdate } from "../../../core/updates";
 import { useLang } from "../../../core/LanguageProvider";
 import { LANGUAGES, type Language } from "../../../core/i18n";
 import { THEMES, useTheme, type Theme } from "../../../core/ThemeProvider";
@@ -761,6 +761,11 @@ export const SettingsPanel: React.FC = () => {
       // Si falla, el proceso sigue vivo: hay que quitar el velo o la ventana se
       // queda tapada para siempre.
       setIsInstalling(false);
+      if (esPorPartidaEnCurso(err)) {
+        // El paquete sigue listo: se instala cuando acabe la partida.
+        setUpdateMsg(t("There is a game being recorded. Install when it ends."));
+        return;
+      }
       setPending(null);
       setUpdateMsg(t("Failed to check for updates."));
       showError(t("Update error: {msg}", { msg: String(err) }));

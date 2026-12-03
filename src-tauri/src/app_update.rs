@@ -29,6 +29,9 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 /// red de sobra (biblioteca, runtime de OBS, detección de partida).
 const STARTUP_GRACE: Duration = Duration::from_secs(25);
 
+/// Clave estable (la traduce el frontend): no se instala con una partida sin guardar.
+const PARTIDA_EN_CURSO: &str = "game_in_progress";
+
 /// Paquete ya descargado y con la firma verificada, esperando a instalarse.
 struct Pending {
     update: Update,
@@ -166,6 +169,14 @@ pub fn get_pending_update(state: tauri::State<'_, UpdateState>) -> Option<Pendin
 #[tauri::command]
 pub fn install_pending_update(app: AppHandle) -> Result<(), String> {
     let _medida = crate::medida::Tramo::nuevo("cmd/install_pending_update");
+    // Instalar mata el proceso: con una partida en marcha se llevaría el resto del
+    // vídeo por delante. Antes de tocar el paquete, que sigue listo para después.
+    if app
+        .try_state::<std::sync::Arc<crate::commands::ActiveMatchState>>()
+        .is_some_and(|p| p.en_curso.load(Ordering::SeqCst))
+    {
+        return Err(PARTIDA_EN_CURSO.to_string());
+    }
     let pending = app
         .state::<UpdateState>()
         .pending

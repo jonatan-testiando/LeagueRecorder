@@ -103,7 +103,8 @@ export interface RecorderAlert {
     | "disk_low"
     | "disk_full"
     | "replay_saved"
-    | "replay_failed";
+    | "replay_failed"
+    | "match_recovered";
   message: string;
   /** Motivo técnico, o la ruta del clip en `replay_saved`. */
   detail?: string;

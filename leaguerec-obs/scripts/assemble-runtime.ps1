@@ -7,7 +7,7 @@
   Layout resultante (lo que espera recorder.rs en producción):
     obs-runtime/
       bin/64bit/        obs.dll, libobs-*.dll, w32-pthreads.dll, ffmpeg *.dll, leaguerec-obs.exe
-      obs-plugins/64bit/ win-capture, win-wasapi, obs-ffmpeg, obs-nvenc, obs-x264 (.dll)
+      obs-plugins/64bit/ win-capture, win-wasapi, obs-ffmpeg, obs-outputs, obs-nvenc, obs-x264 (.dll)
       data/libobs/       efectos base
       data/obs-plugins/  data de esos plugins (graphics-hook, etc.)
 
@@ -32,7 +32,8 @@ $depsBin = Get-ChildItem (Join-Path $ObsDir ".deps") -Directory -Filter "obs-dep
 if (-not $depsBin) { throw "No se encontró obs-deps-*-x64" }
 
 # Plugins que usa el grabador (video/audio/encoders). El resto (aja, decklink, vst...) no se copia.
-$plugins = @("win-capture", "win-wasapi", "obs-ffmpeg", "obs-nvenc", "obs-x264")
+# obs-outputs es el que escribe el mp4 por fragmentos (sobrevive a un corte de luz).
+$plugins = @("win-capture", "win-wasapi", "obs-ffmpeg", "obs-outputs", "obs-nvenc", "obs-x264")
 
 $binOut  = Join-Path $OutDir "bin\64bit"
 $plugOut = Join-Path $OutDir "obs-plugins\64bit"

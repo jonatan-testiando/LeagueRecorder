@@ -448,6 +448,21 @@ bool Recorder::ensure_pipeline(const RecordConfig &cfg, std::string &err) {
     return true;
 }
 
+// Con qué se escribe el mp4 de la grabación.
+//
+// `mp4_output` (el «Hybrid MP4» de OBS) escribe por fragmentos mientras graba y, al parar,
+// le pone el índice normal: acaba siendo un mp4 corriente, pero si se va la luz o muere este
+// proceso lo ya escrito se puede ver. `ffmpeg_muxer` solo escribe el índice al final, y sin
+// él el fichero entero no lo abre nadie. Se queda de respaldo por si el runtime no trae
+// obs-outputs.
+static const char *pick_recording_output() {
+    const char *id = nullptr;
+    for (size_t i = 0; obs_enum_output_types(i, &id); ++i)
+        if (id && std::strcmp(id, "mp4_output") == 0) return "mp4_output";
+    fprintf(stderr, "[leaguerec] aviso: sin mp4_output; un corte de luz dejaría el vídeo ilegible\n");
+    return "ffmpeg_muxer";
+}
+
 void Recorder::start_crop_tracking() {
     if (crop_run_) return;
     crop_run_ = true;
@@ -542,7 +557,7 @@ bool Recorder::start(const RecordConfig &cfg, std::string &err) {
 
     obs_data_t *out_settings = obs_data_create();
     obs_data_set_string(out_settings, "path", cfg.out.c_str());
-    output_ = obs_output_create("ffmpeg_muxer", "recording", out_settings, nullptr);
+    output_ = obs_output_create(pick_recording_output(), "recording", out_settings, nullptr);
     obs_data_release(out_settings);
     obs_output_set_video_encoder(output_, venc_);
     obs_output_set_audio_encoder(output_, aenc_, 0);

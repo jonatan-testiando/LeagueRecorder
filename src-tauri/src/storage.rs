@@ -166,6 +166,10 @@ pub struct MatchMetadata {
     pub id: String,
     pub game_duration: f64,
     pub video_path: String,
+    /// El vídeo existió y se borró para hacer sitio (ver [`liberar_video`]).
+    /// Con `video_path` vacío distingue «lo borraste» de «no se grabó».
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub video_deleted: bool,
     pub result: String,
     pub champion: String,
     pub date: String,
@@ -1581,7 +1585,60 @@ pub fn delete_match_files(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Caché del tamaño de la carpeta de vídeos.
+/// Borra SOLO el vídeo de una partida y conserva todo lo demás: datos de Riot,
+/// estela, notas, clips y análisis. El vídeo pesa 2-3 GB y el resto 2-3 MB, y
+/// el coach compara con ese historial.
+///
+/// Devuelve los bytes liberados. No toca VODs importados.
+pub fn liberar_video(id: &str) -> Result<u64, String> {
+    let m = leer_ligera(id).ok_or_else(|| "Match not found".to_string())?;
+    if m.is_vod {
+        return Err("Imported VODs keep their video".into());
+    }
+    let dir = get_videos_dir().join(id);
+    let liberado = quitar_video(&dir, id, &m.video_path)?;
+    modificar(id, |m| {
+        m.video_path = String::new();
+        m.video_deleted = true;
+    })?;
+    Ok(liberado)
+}
+
+/// Los ficheros de vídeo de una partida: el suyo y los restos de un recorte a
+/// medias. Nunca un clip, ni nada de fuera de su carpeta.
+fn quitar_video(dir: &Path, id: &str, video_path: &str) -> Result<u64, String> {
+    let mut liberado = 0;
+    for ext in ["mp4", "trim.mp4", "orig.mp4"] {
+        let f = dir.join(format!("{id}.{ext}"));
+        let Ok(meta) = fs::metadata(&f) else { continue };
+        fs::remove_file(&f).map_err(|e| format!("Could not delete the video: {e}"))?;
+        liberado += meta.len();
+    }
+    // Una ruta que sigue existiendo es de otro sitio: no es nuestra para
+    // borrarla, y vaciarla en el metadata dejaría la partida sin su vídeo.
+    if !video_path.is_empty() && Path::new(video_path).exists() {
+        return Err("The video is outside the match folder".into());
+    }
+    Ok(liberado)
+}
+
+/// Lo que ocupan las partidas de la app dentro de `root`. Cuenta solo carpetas
+/// de partida (`<id>/<id>.json` o `.mp4`): quien elige como destino una carpeta
+/// con sus propios vídeos no puede perder partidas por lo que pesen aquellos.
+fn tamano_partidas(root: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(root) else { return 0 };
+    entries
+        .flatten()
+        .filter(|e| {
+            let nombre = e.file_name().to_string_lossy().to_string();
+            let dir = e.path();
+            dir.join(format!("{nombre}.json")).is_file() || dir.join(format!("{nombre}.mp4")).is_file()
+        })
+        .map(|e| get_dir_size(&e.path()))
+        .sum()
+}
+
+/// Caché de lo que ocupan las partidas.
 ///
 /// `get_dir_size` recorre el árbol entero (cientos de GB en ficheros grandes) y
 /// la UI lo pedía en cada refresco de la biblioteca solo para pintar la barra
@@ -1598,7 +1655,7 @@ pub fn videos_dir_size_cached() -> u64 {
             return v;
         }
     }
-    let v = get_dir_size(&get_videos_dir());
+    let v = tamano_partidas(&get_videos_dir());
     *guard = Some((std::time::Instant::now(), v));
     v
 }
@@ -1627,13 +1684,13 @@ pub fn get_dir_size(path: &Path) -> u64 {
     size
 }
 
-/// Decide si una partida puede borrarse automáticamente. Borrar una partida se
-/// lleva por delante su carpeta entera, y ahí dentro viven también sus clips, así
-/// que hay dos cosas que el borrado automático nunca toca:
+/// Decide si el vídeo de una partida puede borrarse automáticamente. Hay dos
+/// cosas que el borrado automático nunca toca:
 ///   - VOD importados: material que el usuario trajo a mano, no lo generamos nosotros.
 ///   - Partidas con algún clip marcado como favorito.
+/// Sin vídeo no hay nada que liberar.
 fn is_auto_deletable(m: &MatchMetadata) -> bool {
-    if m.is_vod {
+    if m.is_vod || m.video_path.is_empty() {
         return false;
     }
     !has_favorite_clip(&m.id)
@@ -1685,8 +1742,8 @@ pub fn check_storage_quota() {
                 continue; // fecha ilegible: no la borramos a ciegas
             };
             if now.signed_duration_since(dt).num_days() > prune_days as i64 {
-                if let Err(e) = delete_match_files(&m.id) {
-                    eprintln!("Auto-prune: no se pudo borrar {}: {}", m.id, e);
+                if let Err(e) = liberar_video(&m.id) {
+                    eprintln!("Auto-prune: no se pudo borrar el vídeo de {}: {}", m.id, e);
                 }
             }
         }
@@ -1694,7 +1751,7 @@ pub fn check_storage_quota() {
 
     // 2. Borrado por cuota. El tamaño se mide una sola vez, ya con el paso anterior
     //    aplicado: recorrer el árbol entero es caro y antes se hacía dos veces.
-    let current_size = get_dir_size(&root_dir);
+    let current_size = tamano_partidas(&root_dir);
     if current_size <= limit {
         return;
     }
@@ -1711,10 +1768,9 @@ pub fn check_storage_quota() {
         if !is_auto_deletable(&m) {
             continue;
         }
-        let size = get_dir_size(&get_match_dir(&m.id));
-        match delete_match_files(&m.id) {
-            Ok(()) => freed += size,
-            Err(e) => eprintln!("Cuota: no se pudo borrar {}: {}", m.id, e),
+        match liberar_video(&m.id) {
+            Ok(bytes) => freed += bytes,
+            Err(e) => eprintln!("Cuota: no se pudo borrar el vídeo de {}: {}", m.id, e),
         }
     }
     if freed > 0 {
@@ -1757,6 +1813,45 @@ mod rescate_tests {
         // Lo pesado se queda para que el borrado lo elimine.
         assert!(partida.join("match_1.mp4").exists());
         assert!(!partida.join("match_1_clip_1.mp4").exists());
+    }
+
+    /// Hacer sitio se lleva el vídeo y nada más.
+    #[test]
+    fn liberar_quita_el_video_y_conserva_los_datos() {
+        let dir = dir_tmp("liberar");
+        let datos = ["match_1.json", "riot_timeline.json", "estela.bin", "match_1_clip_1.mp4", "match_1_error_2.mp4"];
+        for f in datos.iter().chain(&["match_1.mp4", "match_1.orig.mp4"]) {
+            fs::write(dir.join(f), b"xx").unwrap();
+        }
+        let video = dir.join("match_1.mp4");
+        assert_eq!(quitar_video(&dir, "match_1", video.to_str().unwrap()), Ok(4));
+        assert!(!video.exists() && !dir.join("match_1.orig.mp4").exists());
+        for f in datos {
+            assert!(dir.join(f).exists(), "{f} no debía borrarse");
+        }
+        // Repetirlo, o que el vídeo ya no estuviera, no es un fallo.
+        assert_eq!(quitar_video(&dir, "match_1", video.to_str().unwrap()), Ok(0));
+    }
+
+    #[test]
+    fn un_video_de_fuera_de_la_carpeta_no_se_toca() {
+        let dir = dir_tmp("fuera-partida");
+        let ajeno = dir_tmp("fuera-ajeno").join("mio.mp4");
+        fs::write(&ajeno, b"x").unwrap();
+        assert!(quitar_video(&dir, "match_1", ajeno.to_str().unwrap()).is_err());
+        assert!(ajeno.exists());
+    }
+
+    /// Los vídeos propios del usuario no cuentan para el límite.
+    #[test]
+    fn el_limite_solo_cuenta_partidas() {
+        let root = dir_tmp("cuota");
+        for (d, f) in [("match_1", "match_1.json"), ("match_1", "match_1.mp4"), ("match_2", "match_2.mp4"), ("Vacaciones", "playa.mp4")] {
+            fs::create_dir_all(root.join(d)).unwrap();
+            fs::write(root.join(d).join(f), b"1234567890").unwrap();
+        }
+        fs::write(root.join("pelicula.mp4"), b"1234567890").unwrap();
+        assert_eq!(tamano_partidas(&root), 30);
     }
 
     /// Un rescate no pisa a otro: mejor un duplicado sin salvar que una lección

@@ -63,7 +63,7 @@ mod visibilidad;
 mod zonas;
 
 use commands::{
-    add_error_event, delete_error_event, delete_match, delete_matches, edit_error_event, export_clip,
+    add_error_event, delete_error_event, delete_match, delete_match_videos, delete_matches, edit_error_event, export_clip,
     export_error_clip, get_all_clips, get_all_error_clips, get_app_config, get_audio_status,
     get_hotkeys, set_hotkeys,
     get_recorded_matches, get_recorded_matches_delta, get_recorder_status, get_video_settings,
@@ -459,6 +459,7 @@ pub fn run() {
             get_recorded_matches, get_recorded_matches_delta,
             delete_match,
             delete_matches,
+            delete_match_videos,
             get_recorder_status,
             save_replay_clip,
             save_match_comments,

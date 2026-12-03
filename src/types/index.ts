@@ -119,6 +119,8 @@ export interface MatchMetadata {
   id: string;
   game_duration: number;
   video_path: string;
+  /** El vídeo se borró para hacer sitio; los datos siguen. */
+  video_deleted?: boolean;
   result: string; // 'Victory' | 'Defeat' | 'Unknown'
   champion: string;
   date: string; // Formato YYYY-MM-DD HH:MM:SS

@@ -357,6 +357,7 @@ pub async fn process_vod(
         // Duración real reportada por el analizador (fallback defensivo si viene 0).
         game_duration: if video_duration > 0.0 { video_duration } else { 1800.0 },
         video_path: v_path,
+        video_deleted: false,
         result: "Unknown".to_string(),
         champion: "VOD Analysis".to_string(),
         date: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),

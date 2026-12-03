@@ -249,7 +249,7 @@ export const MatchGallery: React.FC<MatchGalleryProps> = ({
   const viejas = useMemo(() => {
     const corte = Date.now() - 30 * 24 * 3600 * 1000;
     return matches
-      .filter((m) => !m.is_vod)
+      .filter((m) => !m.is_vod && m.video_path)
       .filter((m) => {
         const ms = new Date(m.date.replace(" ", "T")).getTime();
         return Number.isFinite(ms) && ms < corte;
@@ -823,7 +823,7 @@ export const MatchGallery: React.FC<MatchGalleryProps> = ({
           {diskTight && viejas.length > 0 && (
             <button type="button" className="lib-tool" onClick={() => onDeleteMatches(viejas)}>
               <Trash2 size={14} aria-hidden />
-              {t("Delete games older than 30 days")} · {viejas.length}
+              {t("Delete videos older than 30 days")} · {viejas.length}
             </button>
           )}
           <span
@@ -1038,6 +1038,7 @@ const LibraryRow: React.FC<RowProps> = ({
           <Button
             variant="icon"
             size="sm"
+            disabled={!match.video_path}
             title={t("Reveal in folder")}
             aria-label={t("Reveal in folder")}
             onClick={(e) => { e.stopPropagation(); onReveal(); }}
@@ -1047,8 +1048,8 @@ const LibraryRow: React.FC<RowProps> = ({
           <Button
             variant="danger"
             size="sm"
-            title={t("Delete game")}
-            aria-label={t("Delete the {champion} game", { champion: match.champion })}
+            title={t(match.video_path ? "Delete video" : "Delete game")}
+            aria-label={t(match.video_path ? "Delete the {champion} video" : "Delete the {champion} game", { champion: match.champion })}
             onClick={(e) => { e.stopPropagation(); onDelete(); }}
             onDoubleClick={(e) => e.stopPropagation()}
             icon={<Trash2 size={14} />}

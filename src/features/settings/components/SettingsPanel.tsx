@@ -971,7 +971,7 @@ export const SettingsPanel: React.FC = () => {
 
         <Row
           label={t("Max storage quota (GB)")}
-          desc={t("Oldest matches are deleted first when the folder goes over this. Minimum {n} GB.").replace("{n}", String(MIN_STORAGE_GB))}
+          desc={t("The oldest videos are deleted first when recordings go over this. Stats and notes stay. Minimum {n} GB.").replace("{n}", String(MIN_STORAGE_GB))}
         >
           <input
             type="number"
@@ -991,7 +991,7 @@ export const SettingsPanel: React.FC = () => {
 
         <Row
           label={t("Auto-prune age (days)")}
-          desc={t("Deletes matches older than this, with their clips. 0 disables it. Imported VODs and matches with favourited clips are never touched.")}
+          desc={t("Deletes videos older than this; stats, notes and clips stay. 0 disables it. Imported VODs and matches with favourited clips are never touched.")}
         >
           <input
             type="number"

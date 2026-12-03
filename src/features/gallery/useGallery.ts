@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useDialog } from "../../components/ui/DialogProvider";
-import { deleteMatch as deleteMatchIpc, deleteMatches as deleteMatchesIpc, getRecorderStatus } from "../../core/tauri-ipc";
+import { deleteMatches as deleteMatchesIpc, deleteMatchVideos, getRecorderStatus } from "../../core/tauri-ipc";
 import { useAppStore } from "../../store/useAppStore";
 import { useT } from "../../core/LanguageProvider";
 
@@ -48,31 +48,13 @@ export const useGallery = () => {
     }
   }, []);
 
-  const handleDelete = useCallback(async (id: string) => {
-    const isConfirmed = await showConfirm({
-      title: t("Delete game"),
-      message: t(
-        "This permanently deletes the recording with its video and events. Favourited clips are rescued to the clips folder."
-      ),
-      confirmText: t("Delete"),
-      cancelText: t("Cancel"),
-      type: "confirm",
-      destructive: true,
-    });
-
-    if (isConfirmed) {
-      try {
-        await deleteMatchIpc(id);
-        await fetchMatches();
-      } catch (err) {
-        showError(t("Couldn't delete the game: {msg}", { msg: String(err) }));
-      }
-    }
-  }, [showConfirm, showError, fetchMatches, t]);
-
   /**
-   * Borrado por lotes. Devuelve true solo si el usuario confirmó y se intentó
-   * borrar (para que la galería sepa si limpiar la selección).
+   * Borrar. Lo que pesa es el vídeo, y el coach compara con el historial: si
+   * alguna de las elegidas tiene vídeo, se borran SOLO esos vídeos y las
+   * partidas se quedan. Cuando ninguna lo tiene, se borran enteras.
+   *
+   * Devuelve true solo si el usuario confirmó y se intentó borrar (para que la
+   * galería sepa si limpiar la selección).
    *
    * Una sola llamada al backend (`delete_matches`): allí se borra en serie —
    * dos borrados en paralelo pueden pisarse al mudar clips a `recortes/` — y se
@@ -80,12 +62,17 @@ export const useGallery = () => {
    */
   const handleDeleteBatch = useCallback(async (ids: string[]): Promise<boolean> => {
     if (ids.length === 0) return false;
+    const conVideo = new Set(
+      useAppStore.getState().matches.filter((m) => m.video_path && !m.is_vod).map((m) => m.id)
+    );
+    const videos = ids.filter((id) => conVideo.has(id));
+    const soloVideo = videos.length > 0;
+    const n = soloVideo ? videos.length : ids.length;
     const isConfirmed = await showConfirm({
-      title: t("Delete selected games"),
-      message: t(
-        "This permanently deletes {n} recordings with their videos and events. Favourited clips are rescued to the clips folder.",
-        { n: ids.length }
-      ),
+      title: t(soloVideo ? (n === 1 ? "Delete video" : "Delete {n} videos") : n === 1 ? "Delete game" : "Delete {n} games", { n }),
+      message: soloVideo
+        ? t("The video is deleted for good. Stats, notes and clips stay, and the coach keeps counting the game. Analysis that still has to read the video won't be possible.")
+        : t("These games no longer have a video. This permanently deletes their stats and notes, and the coach stops counting them. Clips are kept."),
       confirmText: t("Delete"),
       cancelText: t("Cancel"),
       type: "confirm",
@@ -95,10 +82,10 @@ export const useGallery = () => {
 
     let fallos = 0;
     try {
-      fallos = (await deleteMatchesIpc(ids)).length;
+      fallos = (await (soloVideo ? deleteMatchVideos(videos) : deleteMatchesIpc(ids))).length;
     } catch (e) {
       showError(t("Couldn't delete the games: {msg}", { msg: String(e) }));
-      fallos = ids.length;
+      fallos = 0;
     }
     await fetchMatches();
     if (fallos > 0) {
@@ -106,6 +93,8 @@ export const useGallery = () => {
     }
     return true;
   }, [showConfirm, showError, fetchMatches, t]);
+
+  const handleDelete = useCallback(async (id: string) => { await handleDeleteBatch([id]); }, [handleDeleteBatch]);
 
   useEffect(() => {
     fetchMatches();

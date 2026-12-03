@@ -1845,9 +1845,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
               <div className="vp-veil">
                 <EmptyState
                   icon={<VideoOff size={30} color="var(--faint)" />}
-                  title={t("This game was tracked but not recorded")}
+                  title={t(match.video_deleted ? "The video was deleted" : "This game was tracked but not recorded")}
                   text={
-                    noVideoReason
+                    match.video_deleted
+                      ? t("Its events, stats and impact are all still here.")
+                      : noVideoReason
                       ? t("The recording failed: {reason}. Its events, stats and impact are all still here.", { reason: noVideoReason })
                       : t("The recording did not produce a file. Its events, stats and impact are all still here.")
                   }

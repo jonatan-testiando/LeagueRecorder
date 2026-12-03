@@ -433,6 +433,30 @@ pub async fn delete_matches(ids: Vec<String>) -> Vec<String> {
     tauri::async_runtime::spawn_blocking(move || delete_matches_bloqueante(ids)).await.unwrap_or_default()
 }
 
+/// Borra solo el vídeo de estas partidas; sus datos se quedan. Devuelve los ids
+/// que no se pudieron.
+#[tauri::command]
+pub async fn delete_match_videos(ids: Vec<String>) -> Vec<String> {
+    let _medida = crate::medida::Tramo::nuevo("cmd/delete_match_videos");
+    let copia = ids.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let fallidos = ids
+            .into_iter()
+            .filter(|id| match crate::storage::liberar_video(id) {
+                Ok(_) => false,
+                Err(e) => {
+                    eprintln!("No se pudo borrar el vídeo de {id}: {e}");
+                    true
+                }
+            })
+            .collect();
+        crate::storage::invalidate_disk_cache();
+        fallidos
+    })
+    .await
+    .unwrap_or(copia)
+}
+
 #[tauri::command]
 pub fn get_recorder_status(state: State<'_, Arc<RecorderState>>) -> bool {
     let _medida = crate::medida::Tramo::nuevo("cmd/get_recorder_status");
@@ -823,6 +847,7 @@ pub async fn stop_manual_recording(
             id: id.clone(),
             game_duration: duracion,
             video_path,
+            video_deleted: false,
             // No hay partida que ganar ni perder en una grabación manual: decir
             // "Victory" era una etiqueta falsa que la biblioteca contaba como tal.
             result: "Unknown".to_string(),
@@ -1662,6 +1687,7 @@ async fn finalize_match(
         id: match_id.clone(),
         game_duration: final_duration,
         video_path,
+        video_deleted: false,
         result,
         champion,
         date: game_start_time.format("%Y-%m-%d %H:%M:%S").to_string(),

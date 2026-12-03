@@ -151,9 +151,16 @@ const ES: Record<string, string> = {
   "{n} games selected": "{n} partidas seleccionadas",
   "{n} game selected": "{n} partida seleccionada",
   "Delete selected": "Eliminar seleccionadas",
-  "Delete selected games": "Eliminar partidas seleccionadas",
-  "This permanently deletes {n} recordings with their videos and events. Favourited clips are rescued to the clips folder.":
-    "Se eliminarán permanentemente {n} grabaciones con sus vídeos y eventos. Los clips favoritos se rescatan a la carpeta de recortes.",
+  "Delete video": "Eliminar vídeo",
+  "Delete {n} videos": "Eliminar {n} vídeos",
+  "Delete {n} games": "Eliminar {n} partidas",
+  "Delete the {champion} video": "Eliminar el vídeo de {champion}",
+  "The video is deleted for good. Stats, notes and clips stay, and the coach keeps counting the game. Analysis that still has to read the video won't be possible.":
+    "El vídeo se borra para siempre. Las cifras, las notas y los clips se quedan, y el coach sigue contando la partida. Los análisis que aún tengan que leer el vídeo ya no se podrán hacer.",
+  "These games no longer have a video. This permanently deletes their stats and notes, and the coach stops counting them. Clips are kept.":
+    "Ya no queda vídeo. Se borrarán para siempre las cifras y las notas, y el coach dejará de contar lo jugado. Los clips se conservan.",
+  "The video was deleted": "El vídeo se borró",
+  "Its events, stats and impact are all still here.": "Sus eventos, cifras e impacto siguen aquí.",
   "Could not delete {n} of the selected games.": "No se pudieron borrar {n} de las partidas seleccionadas.",
   "Delete": "Eliminar",
   "Delete reviewed games older than 30 days": "Eliminar revisadas con más de 30 días",
@@ -310,11 +317,11 @@ const ES: Record<string, string> = {
   "Save location": "Carpeta de guardado",
   "Directory where videos and clips are saved": "Carpeta donde se guardan los vídeos y los clips",
   "Max Storage Quota (GB)": "Cuota máxima de disco (GB)",
-  "Oldest matches are deleted first when the folder goes over this. Minimum {n} GB.":
-    "Se borran primero las partidas más antiguas cuando la carpeta pasa de aquí. Mínimo {n} GB.",
+  "The oldest videos are deleted first when recordings go over this. Stats and notes stay. Minimum {n} GB.":
+    "Se borran primero los vídeos más antiguos cuando las grabaciones pasan de aquí. Las cifras y las notas se quedan. Mínimo {n} GB.",
   "Auto-prune Age (Days)": "Borrado automático (días)",
-  "Deletes matches older than this, with their clips. 0 disables it. Imported VODs and matches with favourited clips are never touched.":
-    "Borra las partidas más viejas que esto, con sus clips. 0 lo desactiva. Los VODs importados y las partidas con clips favoritos no se tocan nunca.",
+  "Deletes videos older than this; stats, notes and clips stay. 0 disables it. Imported VODs and matches with favourited clips are never touched.":
+    "Borra los vídeos más viejos que esto; las cifras, las notas y los clips se quedan. 0 lo desactiva. Los VODs importados y las partidas con clips favoritos no se tocan nunca.",
   "Interface and account": "Interfaz y cuenta",
   "Riot API key": "Clave de la API de Riot",
   "Needed for the scoreboard and your stats. Saved when you leave the field. A development key expires every 24 hours; a personal one does not.":
@@ -895,8 +902,6 @@ const ES: Record<string, string> = {
     "La nota se borra para siempre. El clip se queda.",
   "This permanently deletes the analysis of {name} and everything found in it. The original video file is not touched.":
     "Se eliminará permanentemente el análisis de {name} y todo lo encontrado en él. El vídeo original no se toca.",
-  "This permanently deletes the recording with its video and events. Favourited clips are rescued to the clips folder.":
-    "Se eliminará permanentemente la grabación con su vídeo y sus eventos. Los clips favoritos se rescatan a la carpeta de recortes.",
   "Try another category, or go back to All.": "Prueba con otra categoría, o vuelve a Todas.",
   "Upload & share": "Subir y compartir",
   "Uploading…": "Subiendo…",
@@ -1688,7 +1693,7 @@ const ES: Record<string, string> = {
   "Key moments": "Momentos clave",
   "1 key moment": "1 momento clave",
   "{n} key moments": "{n} momentos clave",
-  "Delete games older than 30 days": "Borrar las partidas de hace más de 30 días",
+  "Delete videos older than 30 days": "Borrar los vídeos de hace más de 30 días",
   // Línea de tiempo del reproductor: dos filas con la ventaja de oro en medio.
   // Reproductor: el Resumen y la hoja de estadísticas.
   "Summary": "Resumen",

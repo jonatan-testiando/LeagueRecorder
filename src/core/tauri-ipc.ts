@@ -22,13 +22,14 @@ export const getRecordedMatchesDelta = async (conocidas: Record<string, string>)
   return await invoke<CambiosLista>("get_recorded_matches_delta", { conocidas });
 };
 
-export const deleteMatch = async (id: string): Promise<void> => {
-  return await invoke<void>("delete_match", { id });
-};
-
 /** Borrado por lotes en una sola llamada. Devuelve los ids que fallaron. */
 export const deleteMatches = async (ids: string[]): Promise<string[]> => {
   return await invoke<string[]>("delete_matches", { ids });
+};
+
+/** Borra solo el vídeo; la partida y sus datos se quedan. Devuelve los ids que fallaron. */
+export const deleteMatchVideos = async (ids: string[]): Promise<string[]> => {
+  return await invoke<string[]>("delete_match_videos", { ids });
 };
 
 export const getRecorderStatus = async (): Promise<boolean> => {

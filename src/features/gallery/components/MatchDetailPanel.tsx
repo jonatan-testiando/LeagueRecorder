@@ -352,7 +352,7 @@ export const MatchDetailPanel: React.FC<Props> = ({ match, lpDelta, onOpen, onRe
           <kbd className="u-kbd mdp-cta__kbd">Enter</kbd>
         </Button>
         <div className="mdp-actions__row">
-          <Button variant="ghost" size="sm" className="mdp-quiet" icon={<FolderOpen size={16} aria-hidden />} onClick={onReveal}>
+          <Button variant="ghost" size="sm" className="mdp-quiet" icon={<FolderOpen size={16} aria-hidden />} onClick={onReveal} disabled={!match.video_path}>
             {t("Open folder")}
           </Button>
           <Button
@@ -363,7 +363,7 @@ export const MatchDetailPanel: React.FC<Props> = ({ match, lpDelta, onOpen, onRe
             onClick={onDelete}
             aria-keyshortcuts="Delete"
           >
-            {t("Delete")}
+            {t(match.video_path ? "Delete video" : "Delete game")}
           </Button>
         </div>
       </div>

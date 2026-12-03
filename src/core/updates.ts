@@ -25,6 +25,9 @@ export interface UpdateProgress {
 export const getPendingUpdate = async (): Promise<PendingUpdate | null> =>
   await invoke<PendingUpdate | null>("get_pending_update");
 
+/** El backend se niega a instalar con una partida sin guardar (`app_update.rs`). */
+export const esPorPartidaEnCurso = (err: unknown): boolean => String(err) === "game_in_progress";
+
 export const installPendingUpdate = async (): Promise<void> =>
   await invoke<void>("install_pending_update");
 

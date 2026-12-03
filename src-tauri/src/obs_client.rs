@@ -16,6 +16,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "windows")]
@@ -82,6 +83,42 @@ pub struct ObsStatus {
     pub audio: bool,
 }
 
+/// El pipe único que usaban todos los servidores hasta la 1.2.49.
+#[cfg(target_os = "windows")]
+const PIPE_ANTIGUO: &str = "leaguerec-obs";
+
+/// Un nombre de pipe que no ha usado ningún otro servidor.
+///
+/// El nombre fijo era la mitad del fallo del grabador huérfano: la app reabierta
+/// se conectaba al servidor que dejó la que murió, y ese contestaba «ya hay una
+/// grabación activa» a todas las partidas.
+fn pipe_nuevo() -> String {
+    static N: AtomicU32 = AtomicU32::new(0);
+    format!("leaguerec-obs-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Manda cerrar el servidor que una versión anterior dejara grabando para nadie.
+///
+/// Los de ahora salen solos con la app; los de antes no, y pueden seguir vivos
+/// tras actualizar (gastando GPU y con el instalador sin poder pisarlos). No hay
+/// riesgo de apagar el de otra app viva: el pipe admite un cliente, así que si
+/// alguien lo está usando la conexión se rechaza.
+#[cfg(target_os = "windows")]
+pub fn cerrar_huerfano_antiguo() {
+    let ruta = format!(r"\\.\pipe\{PIPE_ANTIGUO}");
+    let Ok(mut f) = OpenOptions::new().read(true).write(true).open(ruta) else {
+        return;
+    };
+    eprintln!("Había un servidor de grabación de una sesión anterior; se le manda cerrar.");
+    if f.write_all(b"{\"cmd\":\"shutdown\"}\n").is_ok() {
+        let mut respuesta = String::new();
+        let _ = BufReader::new(f).read_line(&mut respuesta);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn cerrar_huerfano_antiguo() {}
+
 /// Cliente conectado al servidor de grabación.
 pub struct ObsClient {
     child: Option<Child>,
@@ -90,7 +127,8 @@ pub struct ObsClient {
 }
 
 impl ObsClient {
-    /// Lanza el servidor (`exe --pipe <pipe>`) con el entorno correcto y conecta al pipe.
+    /// Lanza el servidor (`exe --pipe <pipe> --parent <pid>`) con el entorno correcto
+    /// y conecta a su pipe. El servidor sale solo cuando se va esta app.
     ///
     /// - `exe`: ruta a leaguerec-obs.exe (debe estar en el `bin/64bit` de OBS, junto a obs.dll,
     ///   porque libobs busca `data/` relativa al ejecutable).
@@ -99,8 +137,8 @@ impl ObsClient {
         exe: &Path,
         rundir: &Path,
         deps_bin: &Path,
-        pipe: &str,
     ) -> Result<Self, String> {
+        let pipe = &pipe_nuevo();
         let bin_dir = exe.parent().ok_or("el exe no tiene directorio padre")?;
         let base_path = std::env::var("PATH").unwrap_or_default();
         let new_path = format!("{};{};{}", bin_dir.display(), deps_bin.display(), base_path);
@@ -110,6 +148,8 @@ impl ObsClient {
         let mut cmd = Command::new(exe);
         cmd.arg("--pipe")
             .arg(pipe)
+            .arg("--parent")
+            .arg(std::process::id().to_string())
             .current_dir(bin_dir)
             .env("OBS_RUNDIR", rundir)
             .env("PATH", new_path)

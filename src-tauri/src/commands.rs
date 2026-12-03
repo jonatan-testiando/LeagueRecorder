@@ -1,11 +1,12 @@
 use crate::riot_live_api::{strip_tag, LolApiClient, LolEvent};
 use crate::awareness::{self, AwarenessRecord, CameraPress, GameSnapshot};
+use crate::recuperacion::Estado;
 use crate::recorder::{
     detect_system_audio_device, is_recording, start_recording, stop_recording,
     RecorderState,
 };
 use crate::storage::{
-    delete_match_files, load_all_matches, save_match_metadata, MatchEvent, MatchMetadata,
+    delete_match_files, load_all_matches, MatchEvent, MatchMetadata,
     MouseEventData,
 };
 use crate::training::{MetronomeEvent, MetronomeRunner, TrainingState};
@@ -13,7 +14,7 @@ use crate::ultimate::UltState;
 use chrono::Local;
 use reqwest::multipart;
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{Emitter, State};
 use tokio::sync::Mutex;
@@ -136,7 +137,7 @@ const MAX_ESPERA_LCU: Duration = Duration::from_secs(90);
 /// El disparo es la transición de gameflow del cliente (`lcu.rs`): de partida
 /// a estadísticas, honor o sala. La espera fija de 60 s queda para cuando no
 /// hay `gameId` o no hay cliente al que preguntar.
-async fn sincronizar_tras_partida(
+pub async fn sincronizar_tras_partida(
     match_id: &str,
     jugador: &str,
     id_exacto: bool,
@@ -289,6 +290,32 @@ pub struct ActiveMatchState {
     /// partida viva y volvió. Están en el vídeo, pero no son partida: el APM
     /// medio no los cuenta.
     pub sin_juego: Mutex<f64>,
+    /// Hay una partida (o una grabación de prueba) sin guardar. Lo que no puede
+    /// pasar mientras valga `true`: instalar una actualización.
+    pub en_curso: AtomicBool,
+    /// La app se cierra: el monitor guarda lo que haya y contesta en `cerrada`.
+    saliendo: AtomicBool,
+    cerrada: AtomicBool,
+    despertar: tokio::sync::Notify,
+}
+
+impl ActiveMatchState {
+    /// Guarda la partida en curso antes de cerrar la app y espera a que esté en
+    /// disco, `max` como mucho. Si no da tiempo no se pierde: queda la copia de
+    /// `recuperacion` y se monta al volver a abrir.
+    ///
+    /// Bloquea: nunca desde el hilo de la ventana, que el guardado usa.
+    pub fn cerrar_partida(&self, max: Duration) {
+        if !self.en_curso.load(Ordering::SeqCst) {
+            return;
+        }
+        self.saliendo.store(true, Ordering::SeqCst);
+        self.despertar.notify_one();
+        let desde = std::time::Instant::now();
+        while !self.cerrada.load(Ordering::SeqCst) && desde.elapsed() < max {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
 }
 
 impl Default for ActiveMatchState {
@@ -310,6 +337,10 @@ impl Default for ActiveMatchState {
             hud_settings: Mutex::new(None),
             lcu_game: Mutex::new(None),
             sin_juego: Mutex::new(0.0),
+            en_curso: AtomicBool::new(false),
+            saliendo: AtomicBool::new(false),
+            cerrada: AtomicBool::new(false),
+            despertar: tokio::sync::Notify::new(),
         }
     }
 }
@@ -789,6 +820,9 @@ pub async fn start_manual_recording(
     *active_match.is_auto_recording.lock().await = false;
     *active_match.recording_start.lock().await = Some(std::time::Instant::now());
     *active_match.has_video.lock().await = true;
+    active_match.en_curso.store(true, Ordering::SeqCst);
+    // Una vez basta: de una grabación de prueba solo importa el vídeo.
+    crate::recuperacion::guardar(&estado_manual(&active_match).await, &[], None);
 
     Ok(path)
 }
@@ -799,15 +833,40 @@ pub async fn stop_manual_recording(
     active_match: State<'_, Arc<ActiveMatchState>>,
 ) -> Result<(), String> {
     let _medida = crate::medida::Tramo::nuevo("cmd/stop_manual_recording");
+    parar_manual(&state, &active_match).await
+}
+
+/// Lo que se sabe de una grabación de prueba.
+async fn estado_manual(active_match: &ActiveMatchState) -> Estado {
+    Estado {
+        id: active_match.id.lock().await.clone(),
+        manual: true,
+        champion: active_match.champion.lock().await.clone(),
+        fecha: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        // Solo el principio y el final REALES. El "Test kill" del segundo 12,5 que
+        // había aquí era un suceso inventado que la línea de tiempo pintaba como
+        // si hubiera pasado.
+        events: vec![MatchEvent::plain("GameStart", None, 0.0, "Manual recording started".to_string())],
+        // La grabación manual empieza y acaba con el vídeo: no hay carga que descontar.
+        game_time_offset: Some(0.0),
+        mouse_space: crate::ultimate::mouse_coordinate_space(),
+        // Una grabación manual no pasa por el arranque de partida: se leen aquí,
+        // que es lo más cerca que hay del momento en que se jugó.
+        hud_settings: crate::ajustes_juego::detectar(),
+        ..Default::default()
+    }
+}
+
+async fn parar_manual(state: &RecorderState, active_match: &ActiveMatchState) -> Result<(), String> {
     // El error de `stop` no aborta el guardado: la grabación de prueba puede
     // haber quedado en disco igualmente y, si no, el metadata con `video_path`
     // vacío es justo lo que explica por qué no hay vídeo.
-    let fallo_al_parar = stop_recording(&state).err();
+    let fallo_al_parar = stop_recording(state).err();
     crate::storage::check_storage_quota();
 
     // Guardar metadata de la prueba manual
-    let id = active_match.id.lock().await.clone();
-    if !id.is_empty() {
+    let mut estado = estado_manual(active_match).await;
+    if !estado.id.is_empty() {
         // Duración REAL, no los 30 s inventados de antes: se medía desde que
         // empezó la grabación y nadie la miraba.
         let duracion = active_match
@@ -816,75 +875,27 @@ pub async fn stop_manual_recording(
             .await
             .map(|t| t.elapsed().as_secs_f64())
             .unwrap_or(0.0);
-        let mp4 = crate::storage::get_match_dir(&id).join(format!("{}.mp4", id));
-        let video_path = video_path_si_sirve(&mp4);
-        let mouse_space = crate::ultimate::mouse_coordinate_space();
-        let metadata = MatchMetadata {
-            id: id.clone(),
-            game_duration: duracion,
-            video_path,
-            // No hay partida que ganar ni perder en una grabación manual: decir
-            // "Victory" era una etiqueta falsa que la biblioteca contaba como tal.
-            result: "Unknown".to_string(),
-            champion: active_match.champion.lock().await.clone(),
-            date: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-            // Solo el principio y el final REALES. El "Test kill" del segundo
-            // 12,5 que había aquí era un suceso inventado que la línea de tiempo
-            // pintaba como si hubiera pasado.
-            events: vec![
-                MatchEvent::plain("GameStart", None, 0.0, "Manual recording started".to_string()),
-                MatchEvent::plain(
-                    "GameEnd",
-                    Some("recording"),
-                    duracion,
-                    "Manual recording finished".to_string(),
-                ),
-            ],
-            apm: 0.0,
-            apm_series: Vec::new(),
-            mouse_events: active_match.mouse_events.lock().await.clone(),
-            mouse_space_w: mouse_space.0,
-            mouse_space_h: mouse_space.1,
-            // Una grabación manual no pasa por el arranque de partida: se leen
-            // aquí, que es lo más cerca que hay del momento en que se jugó.
-            hud_settings: crate::ajustes_juego::detectar(),
-            riot_match_id: None,
-            kda: None,
-            gold_earned: None,
-            damage_dealt: None,
-            participants: Vec::new(),
-            queue: None,
-            objectives: Vec::new(),
-            item_purchases: Vec::new(),
-            gold_diff_15: None,
-            xp_diff_15: None,
-            jungle_cs_diff_15: None,
-        cs_diff_15: None,
-            gank_impact_15: None,
-            lane_result: None,
-            impact_rank: None,
-            impact_percentile: None,
-        impact_backfill_v: 0,
-            patch: None,
-            tier_bucket: None,
-            rank_tier: None,
-            rank_division: None,
-            rank_lp: None,
-            timeline_markers: Vec::new(),
-            minute_frames: Vec::new(),
-            comments: Vec::new(),
-            reviewed_moments: Vec::new(),
-            is_vod: false,
-            camera_snaps: Vec::new(),
-            // La grabación manual empieza y acaba con el vídeo: no hay carga que descontar.
-            video_offset: Some(0.0),
-            game_id: None,
-            platform_id: None,
-        };
+        let mp4 = crate::storage::get_match_dir(&estado.id).join(format!("{}.mp4", estado.id));
+        estado.events.push(MatchEvent::plain(
+            "GameEnd",
+            Some("recording"),
+            duracion,
+            "Manual recording finished".to_string(),
+        ));
+        // Sin partida que ganar ni perder el resultado queda en "Unknown": decir
+        // "Victory" era una etiqueta falsa que la biblioteca contaba como tal.
+        let estela = active_match.mouse_events.lock().await.clone();
+        let mut metadata = estado.metadata(estela, duracion, duracion, video_path_si_sirve(&mp4));
         // Ya no se traga el error: si el metadata no se escribe, la grabación
         // existe en disco pero la biblioteca no la ve nunca. Eso hay que decirlo.
-        save_match_metadata(&metadata)
+        crate::recuperacion::guardar_partida(&mut metadata, &estado)
             .map_err(|e| format!("No se pudieron guardar los metadatos: {e}"))?;
+        crate::recuperacion::olvidar(&estado.id);
+    }
+    // El botón de parar también vale para una partida detectada, que sigue viva
+    // (sin vídeo) hasta que acabe el juego.
+    if !*active_match.is_auto_recording.lock().await {
+        active_match.en_curso.store(false, Ordering::SeqCst);
     }
 
     match fallo_al_parar {
@@ -972,8 +983,29 @@ pub fn spawn_background_monitor(
             let mut ultimo_t_suceso = f64::NEG_INFINITY;
             let mut sucesos_hasta = f64::NEG_INFINITY;
 
+            let mut ultimo_guardado = std::time::Instant::now();
+
             loop {
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                    _ = active_match.despertar.notified() => {}
+                }
+
+                // La app se cierra: se guarda lo que haya y el monitor acaba aquí.
+                if active_match.saliendo.load(Ordering::SeqCst) {
+                    if session_active {
+                        println!("La app se cierra con la partida en curso: se guarda lo grabado hasta ahora.");
+                        let snaps = cam_presses.iter().map(|c| c.t).collect::<Vec<_>>();
+                        persist_awareness(&app, &active_match, &training_state, &mut snapshots, &mut cam_presses, &mut metro, last_game_time).await;
+                        finalize_match(&app, &recorder_state, &active_match, &ult_state, game_start_time, snaps, Fin::AppCerrada).await;
+                    } else if is_recording(&recorder_state) {
+                        if let Err(e) = parar_manual(&recorder_state, &active_match).await {
+                            eprintln!("La grabación de prueba no cerró bien: {e}");
+                        }
+                    }
+                    active_match.cerrada.store(true, Ordering::SeqCst);
+                    return;
+                }
 
                 // Pasada de retención cada hora, juegue o no.
                 if last_quota_pass.elapsed() >= Duration::from_secs(3600) {
@@ -988,6 +1020,7 @@ pub fn spawn_background_monitor(
 
                 if lol_running && !session_active && !awaiting_new_game {
                     session_active = true;
+                    active_match.en_curso.store(true, Ordering::SeqCst);
                     let match_id = format!("match_{}", Local::now().format("%Y%m%d_%H%M%S"));
                     println!("Detección automática: Servidor del juego detectado en el puerto 2999. Grabadora activa.");
 
@@ -1073,6 +1106,15 @@ pub fn spawn_background_monitor(
                     *active_match.has_video.lock().await = false;
                     liveness_ticks = 0;
                     death_reported = false;
+
+                    // La primera copia va antes que el vídeo: así nunca hay un mp4 de
+                    // partida del que no se sepa nada.
+                    ultimo_guardado = std::time::Instant::now();
+                    crate::recuperacion::guardar(
+                        &estado_de(&active_match, game_start_time, 0.0, Vec::new()).await,
+                        &[],
+                        None,
+                    );
 
                     // Espacio físico ANTES de empezar: una grabación que arranca en un
                     // disco a cero se corta a los pocos minutos y encima se lleva por
@@ -1163,7 +1205,7 @@ pub fn spawn_background_monitor(
                         let sobra = caido.saturating_sub(Duration::from_secs(3));
                         let snaps = cam_presses.iter().map(|c| c.t).collect::<Vec<_>>();
                         persist_awareness(&app, &active_match, &training_state, &mut snapshots, &mut cam_presses, &mut metro, last_game_time).await;
-                        finalize_match(&app, &recorder_state, &active_match, &ult_state, game_start_time, snaps, sobra).await;
+                        finalize_match(&app, &recorder_state, &active_match, &ult_state, game_start_time, snaps, Fin::SinJuego { sobra }).await;
                         session_active = false;
                         awaiting_new_game = false;
                         close_grace_ticks = 0;
@@ -1448,9 +1490,34 @@ pub fn spawn_background_monitor(
                         println!("Detección automática: evento GameEnd recibido. Finalizando grabación de inmediato.");
                         let snaps = cam_presses.iter().map(|c| c.t).collect::<Vec<_>>();
                         persist_awareness(&app, &active_match, &training_state, &mut snapshots, &mut cam_presses, &mut metro, last_game_time).await;
-                        finalize_match(&app, &recorder_state, &active_match, &ult_state, game_start_time, snaps, Duration::ZERO).await;
+                        finalize_match(&app, &recorder_state, &active_match, &ult_state, game_start_time, snaps, Fin::SinJuego { sobra: Duration::ZERO }).await;
                         session_active = false;
                         awaiting_new_game = true;
+                    } else if ultimo_guardado.elapsed() >= crate::recuperacion::GUARDAR_CADA {
+                        // Lo recogido hasta aquí, a disco: si la app muere, es lo que queda.
+                        ultimo_guardado = std::time::Instant::now();
+                        let segundos = (Local::now() - game_start_time).num_milliseconds() as f64 / 1000.0;
+                        let teclas = cam_presses.iter().map(|c| c.t).collect();
+                        let estado = estado_de(&active_match, game_start_time, segundos, teclas).await;
+                        let entrenamiento = AwarenessRecord {
+                            match_id: estado.id.clone(),
+                            date: estado.fecha.clone(),
+                            champion: estado.champion.clone(),
+                            duration_secs: last_game_time,
+                            snapshots: std::mem::take(&mut snapshots),
+                            camera_presses: std::mem::take(&mut cam_presses),
+                            metronome: std::mem::take(&mut metro.results),
+                            ..Default::default()
+                        };
+                        crate::recuperacion::guardar(
+                            &estado,
+                            &active_match.mouse_events.lock().await,
+                            Some(&entrenamiento),
+                        );
+                        // Prestados, no copiados: son casi 1 MB al final de la partida.
+                        snapshots = entrenamiento.snapshots;
+                        cam_presses = entrenamiento.camera_presses;
+                        metro.results = entrenamiento.metronome;
                     }
                 }
             }
@@ -1520,12 +1587,53 @@ async fn persist_awareness(
 // Utilidades para Duration y compatibilidad
 use std::time::Duration;
 
+/// Por qué se cierra la grabación.
+enum Fin {
+    /// La partida acabó o el juego se cerró.
+    ///
+    /// `sobra` es el final de la grabación que ya no es partida: lo que se esperó
+    /// a un juego caído que no volvió. No cuenta en la duración, y el recorte de
+    /// las salidas bruscas lo quita del vídeo.
+    SinJuego { sobra: Duration },
+    /// Se cierra la app con la partida en marcha. El vídeo llega hasta el último
+    /// segundo de juego (no hay escritorio que recortar) y no hay tiempo de
+    /// sincronizar: eso lo hace el siguiente arranque.
+    AppCerrada,
+}
+
+/// Lo recogido hasta ahora de la partida, salvo la estela (que es lo que pesa).
+async fn estado_de(
+    active_match: &ActiveMatchState,
+    inicio: chrono::DateTime<Local>,
+    segundos: f64,
+    teclas_camara: Vec<f64>,
+) -> Estado {
+    let lcu = active_match.lcu_game.lock().await.clone();
+    Estado {
+        id: active_match.id.lock().await.clone(),
+        manual: false,
+        champion: active_match.champion.lock().await.clone(),
+        active_player: active_match.active_player.lock().await.clone(),
+        fecha: inicio.format("%Y-%m-%d %H:%M:%S").to_string(),
+        segundos,
+        events: active_match.events.lock().await.clone(),
+        apm_samples: active_match.apm_samples.lock().await.clone(),
+        gold_samples: active_match.gold_samples.lock().await.clone(),
+        teclas_camara,
+        game_time_offset: *active_match.game_time_offset.lock().await,
+        sin_juego: *active_match.sin_juego.lock().await,
+        // Resolución del escritorio: es el espacio en el que `rdev` da las coordenadas
+        // del ratón, y el reproductor lo necesita para escalar bien la estela.
+        mouse_space: crate::ultimate::mouse_coordinate_space(),
+        hud_settings: active_match.hud_settings.lock().await.clone(),
+        game_id: lcu.as_ref().map(|p| p.game_id),
+        queue_id: lcu.as_ref().and_then(|p| p.queue_id),
+        platform_id: lcu.and_then(|p| p.platform_id),
+    }
+}
+
 /// Detiene la grabación, calcula los metadatos finales (duración, resultado, APM) y los guarda.
 /// Si no hubo evento GameEnd de Riot (p.ej. salida brusca), añade un marcador de fin.
-///
-/// `sobra` es el final de la grabación que ya no es partida: lo que se esperó a
-/// un juego caído que no volvió. No cuenta en la duración, y el recorte de las
-/// salidas bruscas lo quita del vídeo.
 async fn finalize_match(
     app: &tauri::AppHandle,
     recorder_state: &Arc<RecorderState>,
@@ -1533,8 +1641,12 @@ async fn finalize_match(
     ult_state: &Arc<UltState>,
     game_start_time: chrono::DateTime<Local>,
     camera_snaps: Vec<f64>,
-    sobra: Duration,
+    fin: Fin,
 ) {
+    let (sobra, app_cerrada) = match fin {
+        Fin::SinJuego { sobra } => (sobra, false),
+        Fin::AppCerrada => (Duration::ZERO, true),
+    };
     let is_auto = *active_match.is_auto_recording.lock().await;
     // El error de `stop` ya no se tira: si el servidor no cerró la grabación, el
     // mp4 puede estar a medias o no existir, y eso lo tiene que saber el usuario.
@@ -1545,63 +1657,16 @@ async fn finalize_match(
     crate::storage::check_storage_quota();
     ult_state.counting.store(false, Ordering::Relaxed);
     if !is_auto {
+        active_match.en_curso.store(false, Ordering::SeqCst);
         return;
     }
 
-    let match_id = active_match.id.lock().await.clone();
-    if match_id.is_empty() {
-        return;
-    }
-    let champion = active_match.champion.lock().await.clone();
     let duration =
         ((Local::now() - game_start_time).num_seconds() as f64 - sobra.as_secs() as f64).max(0.0);
-
-    // Segundos de vídeo que preceden al 0:00 del reloj de la partida (la carga).
-    // `game_time_offset` guarda `t_partida - t_vídeo`, así que el desfase inverso
-    // —el que convierte tiempo de partida en tiempo de vídeo— es su negativo.
-    let video_offset = active_match.game_time_offset.lock().await.map(|o| -o);
-    let to_video = |t_game: f64| (t_game + video_offset.unwrap_or(0.0)).max(0.0);
-
-    // Las muestras de APM y los saltos de cámara se recogen en tiempo de partida, pero
-    // la gráfica y las marcas se pintan sobre la línea del vídeo.
-    let samples: Vec<(f64, u64)> = active_match
-        .apm_samples
-        .lock()
-        .await
-        .iter()
-        .map(|(t, a)| (to_video(*t), *a))
-        .collect();
-    let sin_juego = *active_match.sin_juego.lock().await;
-    let (apm, apm_series) = compute_apm(&samples, duration, sin_juego);
-    let camera_snaps: Vec<f64> = camera_snaps.iter().map(|t| to_video(*t)).collect();
-
-    // Resultado a partir del GameEnd de Riot (subtype win/lose) y si ya existe ese evento.
-    let mut result = "Unknown".to_string();
-    let mut has_game_end = false;
-    {
-        let events_guard = active_match.events.lock().await;
-        for ev in events_guard.iter() {
-            if ev.r#type == "GameEnd" {
-                has_game_end = true;
-                match ev.subtype.as_deref() {
-                    Some("win") => result = "Victory".to_string(),
-                    Some("lose") => result = "Defeat".to_string(),
-                    _ => {}
-                }
-            }
-        }
-    }
-    if !has_game_end {
-        // subtype "recording": marca que este GameEnd es el de respaldo, el que se
-        // inventa cuando el juego se cierra a lo bruto y no llega el de la API.
-        // La alineación necesita distinguirlo, y antes lo hacía comparando la
-        // frase, que es fragil.
-        active_match.events.lock().await.push(MatchEvent::plain(
-            "GameEnd",
-            Some("recording"),
-            duration,
-            "Recording finished".to_string(),
-        ));
+    let estado = estado_de(active_match, game_start_time, duration, camera_snaps).await;
+    let match_id = estado.id.clone();
+    if match_id.is_empty() {
+        return;
     }
 
     let mut final_duration = duration;
@@ -1612,14 +1677,14 @@ async fn finalize_match(
 
     // Si la partida se cerró abruptamente (sin GameEnd de la API), descontamos 10 segundos
     // y recortamos físicamente el video para que no se vea el escritorio.
-    if !has_game_end && is_auto {
+    if !estado.tiene_final() && !app_cerrada {
         final_duration = (duration - 10.0).max(1.0);
 
         // Esperamos un momento a que ffmpeg libere el archivo tras el kill()
         std::thread::sleep(std::time::Duration::from_millis(1500));
 
         if final_path.exists() {
-            trim_en_sitio(&app, &final_path, final_duration);
+            rehacer_video(&crate::proc::ffmpeg(app), &final_path, Some(final_duration));
         }
     }
 
@@ -1654,78 +1719,25 @@ async fn finalize_match(
         );
     }
 
-    // Resolución del escritorio: es el espacio en el que `rdev` da las coordenadas
-    // del ratón, y el reproductor lo necesita para escalar bien la estela.
-    let mouse_space = crate::ultimate::mouse_coordinate_space();
-    let lcu_game = active_match.lcu_game.lock().await.take();
-    let metadata = MatchMetadata {
-        id: match_id.clone(),
-        game_duration: final_duration,
-        video_path,
-        result,
-        champion,
-        date: game_start_time.format("%Y-%m-%d %H:%M:%S").to_string(),
-        events: active_match.events.lock().await.clone(),
-        apm,
-        apm_series,
-        mouse_events: active_match.mouse_events.lock().await.clone(),
-        mouse_space_w: mouse_space.0,
-        mouse_space_h: mouse_space.1,
-        hud_settings: active_match.hud_settings.lock().await.clone(),
-        riot_match_id: None,
-        kda: None,
-        gold_earned: None,
-        damage_dealt: None,
-        participants: Vec::new(),
-        // La de Riot la sobrescribe al sincronizar con el mismo número; hasta
-        // entonces la biblioteca ya sabe de qué cola es.
-        queue: lcu_game.as_ref().and_then(|p| p.queue_id),
-        objectives: Vec::new(),
-        item_purchases: Vec::new(),
-        gold_diff_15: None,
-        xp_diff_15: None,
-        jungle_cs_diff_15: None,
-        cs_diff_15: None,
-        gank_impact_15: None,
-        lane_result: None,
-        impact_rank: None,
-        impact_percentile: None,
-        impact_backfill_v: 0,
-        patch: None,
-        tier_bucket: None,
-        rank_tier: None,
-        rank_division: None,
-        rank_lp: None,
-        timeline_markers: Vec::new(),
-        minute_frames: Vec::new(),
-        comments: Vec::new(),
-        reviewed_moments: Vec::new(),
-        is_vod: false,
-        camera_snaps,
-        video_offset,
-        game_id: lcu_game.as_ref().map(|p| p.game_id),
-        platform_id: lcu_game.and_then(|p| p.platform_id),
-    };
+    let estela = std::mem::take(&mut *active_match.mouse_events.lock().await);
+    let mut metadata = estado.metadata(estela, duration, final_duration, video_path);
 
-    // Las miradas al mapa: las teclas de cámara que se acaban de recoger MÁS los
-    // clics de minimapa de la estela, que hasta ahora nadie leía. Con esto una
-    // grabación local no necesita el detector por vídeo. Ver `camera_input`.
-    let mut metadata = metadata;
-    let miradas = crate::camera_input::looks_from_input(
-        &metadata,
-        &metadata.camera_snaps,
-        crate::camera_input::Calibracion::actual().rect(&metadata),
-    );
-    crate::camera_input::write_report(&metadata, &miradas);
-    metadata.camera_snaps = miradas.iter().map(|l| l.t).collect();
-
-    // El oro va en su propio fichero: la metadata se lee entera al listar la
-    // biblioteca y no necesita 2.000 muestras por partida.
-    crate::gold::write(&dir, &active_match.gold_samples.lock().await);
-
-    match save_match_metadata(&metadata) {
+    let guardada = crate::recuperacion::guardar_partida(&mut metadata, &estado);
+    active_match.en_curso.store(false, Ordering::SeqCst);
+    match guardada {
         Ok(_) => {
             println!("Metadatos guardados con éxito para la partida {}", match_id);
+            crate::recuperacion::guardada(&match_id, &estado.active_player);
+            if app_cerrada {
+                return;
+            }
+            // Solo hace algo si el servidor de grabación se murió a media partida.
+            {
+                let (ffmpeg, mp4) = (crate::proc::ffmpeg(app), final_path.clone());
+                tokio::task::spawn_blocking(move || {
+                    crate::recuperacion::compactar_si_cortado(&ffmpeg, &mp4, || false)
+                });
+            }
             // Sincronización con Riot en segundo plano, y la interfaz enterada de
             // las dos puntas: guardada (aviso de progreso) y analizada (abrirla).
             // Con el gameId del cliente se pide la partida exacta en cuanto el
@@ -1733,7 +1745,7 @@ async fn finalize_match(
             // reintenta. Ver `sincronizar_tras_partida`.
             emit_post_game(app, PostGame::analizando(&match_id));
             let match_id_for_riot = match_id.clone();
-            let active_player_for_riot = active_match.active_player.lock().await.clone();
+            let active_player_for_riot = estado.active_player.clone();
             let id_exacto = crate::riot_api::tiene_id_exacto(&metadata);
             let app_for_riot = app.clone();
             tokio::spawn(async move {
@@ -1749,6 +1761,7 @@ async fn finalize_match(
                     let _ = tokio::task::spawn_blocking(move || crate::coach_plan::al_sincronizar(&m)).await;
                 }
                 emit_post_game(&app_for_riot, PostGame::listo(&match_id_for_riot, &r));
+                crate::recuperacion::cerrar_sincronizacion(&match_id_for_riot, &r);
             });
 
             // Trigger Dataset Generation si está activo
@@ -1773,7 +1786,8 @@ async fn finalize_match(
     }
 }
 
-/// Recorta la grabación a `segundos` sustituyendo el fichero original.
+/// Vuelve a escribir la grabación sustituyendo el fichero original, sin recodificar:
+/// recortada a `segundos`, o entera para rehacerle el índice.
 ///
 /// La regla es una: **nunca perder la grabación**. La versión anterior borraba el
 /// original y luego renombraba el recorte encima; si ese renombrado fallaba (el
@@ -1783,23 +1797,20 @@ async fn finalize_match(
 ///
 /// Ahora el original se aparta a un `.orig` y solo se borra cuando el recorte ya
 /// ocupa su sitio; si algo se tuerce, vuelve.
-fn trim_en_sitio(app: &tauri::AppHandle, final_path: &std::path::Path, segundos: f64) {
+pub fn rehacer_video(ffmpeg: &str, final_path: &std::path::Path, segundos: Option<f64>) {
     let tmp_path = final_path.with_extension("trim.mp4");
     let backup_path = final_path.with_extension("orig.mp4");
     let _ = std::fs::remove_file(&tmp_path);
 
-    let salida = crate::proc::hide_console(
-        std::process::Command::new(crate::proc::ffmpeg(app)).args(&[
-            "-i",
-            &final_path.to_string_lossy(),
-            "-t",
-            &segundos.to_string(),
-            "-c",
-            "copy",
-            &tmp_path.to_string_lossy(),
-        ]),
-    )
-    .output();
+    let mut cmd = std::process::Command::new(ffmpeg);
+    // Una grabación cortada acaba a mitad de un fotograma. Sin descartarlo, ffmpeg escribe
+    // un mp4 que no abre nadie (suma el código de error al tamaño del mdat) y sale con 0.
+    cmd.args(["-fflags", "+discardcorrupt"]).arg("-i").arg(final_path);
+    if let Some(s) = segundos {
+        cmd.args(["-t", &s.to_string()]);
+    }
+    cmd.args(["-c", "copy"]).arg(&tmp_path);
+    let salida = crate::proc::hide_console(&mut cmd).output();
 
     match salida {
         Err(e) => {
@@ -1823,14 +1834,11 @@ fn trim_en_sitio(app: &tauri::AppHandle, final_path: &std::path::Path, segundos:
         Ok(_) => {}
     }
 
-    // ffmpeg puede salir con 0 y dejar un fichero vacío (entrada corrupta).
-    match std::fs::metadata(&tmp_path) {
-        Ok(m) if m.len() > 0 => {}
-        _ => {
-            eprintln!("Recorte final: el recorte salió vacío; se deja la grabación entera.");
-            let _ = std::fs::remove_file(&tmp_path);
-            return;
-        }
+    // ffmpeg puede salir con 0 y dejar un fichero vacío o roto (entrada corrupta).
+    if crate::recuperacion::estado_mp4(&tmp_path) != crate::recuperacion::Mp4::Entero {
+        eprintln!("Recorte final: el resultado no es un vídeo entero; se deja la grabación como está.");
+        let _ = std::fs::remove_file(&tmp_path);
+        return;
     }
 
     let _ = std::fs::remove_file(&backup_path);
@@ -1861,7 +1869,7 @@ fn trim_en_sitio(app: &tauri::AppHandle, final_path: &std::path::Path, segundos:
 /// `sin_juego`: segundos del vídeo en los que el juego estaba caído y la sesión
 /// le esperaba. La serie los enseña como lo que fueron (cero acciones), pero la
 /// media es por minuto de partida y no los cuenta.
-fn compute_apm(samples: &[(f64, u64)], duration: f64, sin_juego: f64) -> (f64, Vec<f64>) {
+pub fn compute_apm(samples: &[(f64, u64)], duration: f64, sin_juego: f64) -> (f64, Vec<f64>) {
     if samples.len() < 2 || duration <= 0.0 {
         return (0.0, Vec::new());
     }

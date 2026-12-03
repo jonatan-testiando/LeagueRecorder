@@ -85,6 +85,12 @@ export const RecorderAlerts: React.FC = () => {
             title: t("Could not save the replay clip"),
             body: a.detail,
           };
+        case "match_recovered":
+          return {
+            tone: "success",
+            title: t("Interrupted game recovered"),
+            body: t("The app closed while recording. What was captured is in your library."),
+          };
         default:
           return { tone: "info", title: a.message, body: a.detail };
       }

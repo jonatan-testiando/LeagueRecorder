@@ -63,3 +63,11 @@ recortado a una ventana; `--window "<título>"`), `game` (game_capture, no fiabl
 Fijada en `scripts/build-obs.ps1` (`$ObsVersion`). Se compila desde fuente para obtener
 `obs.lib` + headers y poder enlazar nuestro servidor; los plugins (`win-capture`,
 `obs-ffmpeg`/nvenc, `win-wasapi`) se toman del mismo build en runtime.
+
+## Vida del servidor
+
+- La app lo lanza con `--pipe <nombre único> --parent <pid de la app>`. Atiende a un solo cliente y
+  sale con él: si la app se cierra o muere, para la grabación (el mp4 queda entero) y termina.
+- No se usa un Job Object porque mata al servidor a media escritura y deja el vídeo sin índice.
+- La grabación se escribe con `mp4_output` (plugin `obs-outputs`): va por fragmentos, así que lo
+  grabado se puede ver aunque muera el propio servidor o se vaya la luz.

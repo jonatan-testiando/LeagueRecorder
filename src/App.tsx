@@ -19,6 +19,7 @@ import { useOnboarding } from "./features/onboarding/useOnboarding";
 import { getVersion } from "@tauri-apps/api/app";
 import {
   getPendingUpdate,
+  esPorPartidaEnCurso,
   installPendingUpdate,
   onUpdateProgress,
   onUpdateReady,
@@ -60,6 +61,8 @@ const TROZOS: Record<string, Array<{ precargar: () => Promise<unknown> }>> = {
 };
 import { useAppStore } from "./store/useAppStore";
 import { useT } from "./core/LanguageProvider";
+import { useToast } from "./components/ui/Toaster";
+import { getRecorderStatus } from "./core/tauri-ipc";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { originOf, setNavOrigin, type NavOrigin } from "./core/navOrigin";
 import { useEntradaPrimeraVez } from "./core/movimiento";
@@ -139,6 +142,7 @@ export const App: React.FC = () => {
   // A · el hueco de la barra de título donde cada pantalla pinta su título.
   const [titleSlot, setTitleSlot] = useState<HTMLDivElement | null>(null);
   const t = useT();
+  const { toast } = useToast();
 
   // El asistente de primer arranque. Se decide arriba del todo porque tapa la
   // app entera: mientras `done` es null (la config aún no ha llegado) NO se
@@ -530,6 +534,12 @@ export const App: React.FC = () => {
           <button
             className="updpill updpill--lista"
             onClick={async () => {
+              const avisar = () =>
+                toast({ tone: "warning", title: t("There is a game being recorded. Install when it ends.") });
+              if (await getRecorderStatus().catch(() => false)) {
+                avisar();
+                return;
+              }
               // En Windows esto no vuelve: el instalador toma el relevo y la
               // /R del NSIS relanza la app sola. El velo cubre ese tránsito —
               // y se le dan unos segundos de escena ANTES de lanzar el
@@ -542,6 +552,7 @@ export const App: React.FC = () => {
               } catch (e) {
                 console.error(e);
                 setInstalling(false);
+                if (esPorPartidaEnCurso(e)) avisar();
               }
             }}
             title={t("Downloaded and ready. One click: it installs and the app comes back by itself.")}

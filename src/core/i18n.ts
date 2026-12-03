@@ -1115,6 +1115,11 @@ const ES: Record<string, string> = {
     "La partida se sigue registrando, pero sin vídeo.",
   "Recording stopped on its own": "La grabación se paró sola",
   "The rest of the game has no video.": "El resto de la partida se queda sin vídeo.",
+  "Interrupted game recovered": "Partida interrumpida recuperada",
+  "The app closed while recording. What was captured is in your library.":
+    "La app se cerró mientras grababa. Lo que se llegó a grabar está en tu biblioteca.",
+  "There is a game being recorded. Install when it ends.":
+    "Hay una partida grabándose. Instala cuando termine.",
   "Running low on disk space": "Queda poco espacio en disco",
   "Not enough free space to record this game":
     "No hay espacio libre para grabar esta partida",

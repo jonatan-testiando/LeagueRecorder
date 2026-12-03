@@ -16,13 +16,14 @@ export const ChampionTile: React.FC<{
 }> = ({ champion, size, radius = 8, fluid = false }) => {
   const [sinLocal, setSinLocal] = useState(false);
   const remoto = useChampionIcon(champion, sinLocal);
-  const url = sinLocal ? remoto : champIcon(champion);
+  const local = champIcon(champion);
+  const url = sinLocal ? remoto : local;
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     setSinLocal(false);
     setFailed(false);
-  }, [champion]);
+  }, [local]);
   useEffect(() => setFailed(false), [url]);
 
   return (

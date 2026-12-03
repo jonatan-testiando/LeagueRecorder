@@ -448,11 +448,7 @@ fn desde_cache(m: &crate::storage::MatchMetadata, con_estela: bool) -> Option<Sp
     let raw_match = crate::storage::load_raw_match(&m.id)?;
     let tl: TimelineDto = serde_json::from_str(&raw_tl).ok()?;
     let det: crate::riot_api::MatchDto = serde_json::from_str(&raw_match).ok()?;
-    let idx = det
-        .info
-        .participants
-        .iter()
-        .position(|p| p.championName == m.champion)?;
+    let pid = crate::jugador::participant_id(m, &det.info.participants)?;
     let ordenes = if con_estela {
         let cal = crate::camera_input::Calibracion::actual();
         crate::storage::load_match_by_id(&m.id)
@@ -464,7 +460,7 @@ fn desde_cache(m: &crate::storage::MatchMetadata, con_estela: bool) -> Option<Sp
     Some(analyze(
         &tl,
         &det.info.participants,
-        (idx as i32) + 1,
+        pid,
         &ordenes,
         m.video_offset.unwrap_or(0.0),
     ))

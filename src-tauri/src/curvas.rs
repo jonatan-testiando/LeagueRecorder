@@ -174,16 +174,6 @@ fn objetivo(ev: &TimelineEvent, ps: &[ParticipantDto]) -> Option<Objetivo> {
     }
 }
 
-/// El jugador grabado: el `is_self` del marcador guardado, que va en el mismo
-/// orden que los participantes del DTO. Sin marcador, por el campeón.
-fn jugador_grabado(meta: &crate::storage::MatchMetadata, m: &MatchDto) -> Option<i32> {
-    meta.participants
-        .iter()
-        .position(|p| p.is_self)
-        .or_else(|| m.info.participants.iter().position(|p| p.championName == meta.champion))
-        .map(|i| i as i32 + 1)
-}
-
 fn de_partida(match_id: &str) -> Curvas {
     let no_riot = || Curvas { status: "no_riot".into(), ..Default::default() };
     let (Some(raw), Some(raw_tl)) = (
@@ -200,7 +190,7 @@ fn de_partida(match_id: &str) -> Curvas {
     }
     let self_id = crate::storage::get_match_metadata(match_id)
         .ok()
-        .and_then(|meta| jugador_grabado(&meta, &m));
+        .and_then(|meta| crate::jugador::participant_id(&meta, &m.info.participants));
     curvas(&m, &tl, self_id)
 }
 

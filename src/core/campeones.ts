@@ -1,8 +1,12 @@
 /**
- * Nombres de campeón de la hoja comunitaria de clears ("Kha'Zix", "Nunu &
- * Willump", "Wukong") frente a los ids de Riot ("Khazix", "Nunu", "MonkeyKing")
- * que usan las partidas y los retratos que viajan en `public/champions`.
+ * Nombres visibles de campeón ("Kha'Zix", "Nunu & Willump", "Wukong", o "Maestro
+ * Yi" en un cliente en español) frente a los ids de Riot ("Khazix", "Nunu",
+ * "MonkeyKing", "MasterYi") de los retratos que viajan en `public/champions`.
+ *
+ * El `champion` de una partida es el visible, en el idioma del cliente; el de
+ * sus `participants`, el id.
  */
+import type { MatchMetadata } from "../types";
 
 /** Clave para comparar: solo letras, en minúscula, con los dos nombres internos
  *  que no se parecen al visible. La misma que `clave_campeon` en Rust. */
@@ -37,5 +41,19 @@ const IDS = [
 
 const POR_CLAVE = new Map(IDS.map((id) => [claveCampeon(id), id]));
 
+/** Nombres en otros idiomas, aprendidos de las partidas sincronizadas. */
+const APRENDIDOS = new Map<string, string>();
+
+/** Lo que guarda la app cuando no supo el campeón: no es el nombre de nadie. */
+const SIN_NOMBRE = new Set(["", "Unknown", "Manual Test"]);
+
+/** Apunta cómo se llama tu campeón en el idioma del cliente: una partida
+ *  sincronizada trae el nombre visible y el id. */
+export const aprenderCampeon = (m: MatchMetadata) => {
+  const id = m.participants?.find((p) => p.is_self)?.champion;
+  if (id && id !== m.champion && !SIN_NOMBRE.has(m.champion)) APRENDIDOS.set(m.champion, id);
+};
+
 /** Id de Riot para el retrato; si no lo conoce, el nombre tal cual. */
-export const idCampeon = (nombre: string): string => POR_CLAVE.get(claveCampeon(nombre)) ?? nombre;
+export const idCampeon = (nombre: string): string =>
+  POR_CLAVE.get(claveCampeon(nombre)) ?? APRENDIDOS.get(nombre) ?? nombre;

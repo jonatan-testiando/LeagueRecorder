@@ -17,20 +17,19 @@ interface Props {
  * dentro de la app**. Sin conexión —o con un DNS que no responde— fallaban en
  * silencio y la biblioteca entera se quedaba en iniciales.
  *
- * El CDN sigue haciendo falta para quien llega con el nombre de display
- * ("Miss Fortune"), que es lo que da la API en vivo: ahí el fichero local no
- * existe y el mapa nombre→id del CDN es la única salida.
+ * El CDN queda para los campeones nuevos, cuyo retrato aún no viaja en la app.
  */
 export const ChampionAvatar: React.FC<Props> = ({ champion, size, ring }) => {
   const [sinLocal, setSinLocal] = useState(false);
   const remoto = useChampionIcon(champion, sinLocal);
-  const url = sinLocal ? remoto : champIcon(champion);
+  const local = champIcon(champion);
+  const url = sinLocal ? remoto : local;
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     setSinLocal(false);
     setFailed(false);
-  }, [champion]);
+  }, [local]);
   useEffect(() => setFailed(false), [url]);
 
   const showImg = !!url && !failed;

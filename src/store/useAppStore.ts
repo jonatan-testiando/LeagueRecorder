@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { create } from 'zustand';
 import { MatchMetadata } from '../types';
+import { aprenderCampeon } from '../core/campeones';
 import { ErrorClipMetadata, getAllErrorClips, getRecordedMatchesDelta } from '../core/tauri-ipc';
 import { conTransicion, retratoDelReproductor, retratoVisible } from '../core/movimiento';
 import { precargarAlPulsar, precargarPartida } from '../features/player/datosPartida';
@@ -188,6 +189,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const previas = get().matches;
       const porId = new Map(previas.map((m) => [m.id, m]));
       for (const e of d.cambiadas) {
+        aprenderCampeon(e.m);
         porId.set(e.m.id, e.m);
         versiones[e.m.id] = e.v;
       }

@@ -65,12 +65,22 @@ fn escala_leida(cabecera: &str) -> Option<f64> {
     resto[..fin].trim().parse().ok()
 }
 
-/// ¿Está leído, y con la escala de HUD de la partida? Uno leído con otra miró
-/// la barra en otro sitio: lo normal es que saliera ilegible.
+/// ¿Está leído, y con la escala de HUD y los rivales de la partida? Uno leído
+/// con otra escala miró la barra en otro sitio: lo normal es que saliera ilegible.
 pub fn al_dia(match_id: &str) -> bool {
     let Some(cab) = crate::minimap::cabecera(&ruta(match_id)) else { return false };
     let Some(meta) = crate::storage::metadata_ligera(match_id) else { return true };
-    escala_leida(&cab).is_some_and(|e| (e - escala_de(&meta)).abs() < 1e-9)
+    escala_leida(&cab).is_some_and(|e| (e - escala_de(&meta)).abs() < 1e-9) && !sin_rivales(&cab, &meta)
+}
+
+/// ¿Se leyó sin saber quiénes eran los rivales? Hasta la versión 1 se buscaban
+/// comparando tu campeón por el nombre visible: con «Maestro Yi» o «K'Sante» no
+/// salía ninguno, y la lectura no pudo nombrar ningún efecto. Una lista vacía
+/// con el nombre bien es otra cosa (no se pudieron bajar los iconos).
+fn sin_rivales(cabecera: &str, meta: &crate::storage::MatchMetadata) -> bool {
+    cabecera.contains("\"v\":1,")
+        && cabecera.contains("\"rivals\":[]")
+        && meta.participants.iter().any(|p| p.is_self && p.champion != meta.champion)
 }
 
 #[derive(serde::Deserialize)]
@@ -136,7 +146,7 @@ fn rivales(match_id: &str) -> Vec<String> {
     let Ok(meta) = crate::storage::get_match_metadata(match_id) else { return Vec::new() };
     let Some(raw) = crate::storage::load_raw_match(match_id) else { return Vec::new() };
     let Ok(m) = serde_json::from_str::<crate::riot_api::MatchDto>(&raw) else { return Vec::new() };
-    let Some(yo) = m.info.participants.iter().find(|p| p.championName == meta.champion) else {
+    let Some(yo) = crate::jugador::indice(&meta, &m.info.participants).map(|i| &m.info.participants[i]) else {
         return Vec::new();
     };
     m.info
@@ -406,5 +416,21 @@ mod tests {
         assert_eq!(escala_leida(r#"{"v":1,"fps":8.0,"width":2560,"height":1440,"hud_scale":1.25,"hud_ok":0.9"#), Some(1.25));
         assert_eq!(escala_leida(r#"{"hud_scale":1.5}"#), Some(1.5));
         assert_eq!(escala_leida(r#"{"hud_scale":"x","hud_ok":0.9"#), None);
+    }
+
+    /// Se vuelve a leer lo que se leyó sin rivales por el nombre del campeón,
+    /// y una sola vez: la lectura nueva es v2.
+    #[test]
+    fn lo_leido_sin_rivales_por_el_nombre_se_repite() {
+        let con = |visible: &str, id: &str| crate::storage::MatchMetadata {
+            champion: visible.into(),
+            participants: vec![crate::storage::Participant { champion: id.into(), is_self: true, ..Default::default() }],
+            ..Default::default()
+        };
+        let vacia = r#"{"v":1,"fps":8.0,"hud_ok":0.9,"rivals":[],"hp":[1"#;
+        assert!(sin_rivales(vacia, &con("Maestro Yi", "MasterYi")));
+        assert!(!sin_rivales(vacia, &con("Gwen", "Gwen")));
+        assert!(!sin_rivales(&vacia.replace("\"v\":1", "\"v\":2"), &con("Maestro Yi", "MasterYi")));
+        assert!(!sin_rivales(&vacia.replace("[]", "[\"ahri\"]"), &con("Maestro Yi", "MasterYi")));
     }
 }

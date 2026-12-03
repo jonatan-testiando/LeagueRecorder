@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { idCampeon } from "./campeones";
 
 // Resolución de iconos de campeón vía Data Dragon (CDN público de Riot).
 // La API del juego nos da el NOMBRE de display ("Miss Fortune", "Cassiopeia"),
@@ -29,11 +30,10 @@ export const ddragonUrl = (path: string): string =>
  * Retrato local, de los 174 que se empaquetan en `public/champions`
  * (`scripts/download-champions.ps1`).
  *
- * Es la vía buena siempre que el nombre venga de Match-V5, que ya da el id de
- * Data Dragon ("MissFortune"). La API en vivo, en cambio, da el nombre de
- * display ("Miss Fortune") y ahí hace falta el mapa del CDN.
+ * Match-V5 da el id de Data Dragon ("MissFortune") y la API en vivo el nombre
+ * visible ("Miss Fortune", "Maestro Yi"): `idCampeon` los lleva al mismo fichero.
  */
-export const champIcon = (champion: string) => `/champions/${champion}.png`;
+export const champIcon = (champion: string) => `/champions/${idCampeon(champion)}.png`;
 
 /** Emblema local del rango ("EMERALD" → /ranks/emerald.png), de los 10 que se
  *  empaquetan en `public/ranks` (mini-crests de Community Dragon a 64px). */
@@ -105,7 +105,7 @@ export function useDdragonVersion(): string {
 export async function resolveChampionIcon(displayName: string): Promise<string | null> {
   if (!displayName || displayName.toLowerCase() === "unknown") return null;
   const { version, map } = await getChampMap();
-  const id = map.get(norm(displayName));
+  const id = map.get(norm(idCampeon(displayName)));
   if (!id) return null;
   return ddragonUrl(`/cdn/${version}/img/champion/${id}.png`);
 }

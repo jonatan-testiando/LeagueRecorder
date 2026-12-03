@@ -37,13 +37,17 @@ jobs:
       - name: Install frontend dependencies
         run: npm install
 
-      # Rama de release 9.0, no master: el build de master es un snapshot del día y cada
-      # release se llevaba uno distinto, mientras en local se prueba con el 9.0 de
-      # scripts/fetch-ffmpeg.ps1. Cuando BtbN deje de publicar la 9.0 esto falla y se sube a mano.
+      # Una compilación concreta de la rama 9.0 y con su SHA256. Con «latest» cada release se
+      # llevaba una distinta, y el enlace dejó de existir al salir la 9.1. Las de fin de mes se
+      # conservan unos dos años. Tiene que traer libdav1d: las grabaciones son AV1, y la
+      # «essentials» de scripts/fetch-ffmpeg.ps1 no lo lleva.
       - name: Download FFmpeg
         run: |
           mkdir -p src-tauri/bin
-          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-gpl-9.0.zip" -OutFile "ffmpeg.zip"
+          $url = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-win64-gpl-9.0.zip"
+          $sha = "693f3e224bc184b40524a62ca47526cfebaf2504414021b92fe75f677ad868b9"
+          Invoke-WebRequest -Uri $url -OutFile "ffmpeg.zip"
+          if ((Get-FileHash "ffmpeg.zip" -Algorithm SHA256).Hash -ne $sha) { throw "El SHA256 de FFmpeg no coincide" }
           Expand-Archive -Path "ffmpeg.zip" -DestinationPath "ffmpeg-extracted"
           $ffmpeg_exe = Get-ChildItem -Path "ffmpeg-extracted" -Filter "ffmpeg.exe" -Recurse | Select-Object -First 1
           Copy-Item -Path $ffmpeg_exe.FullName -Destination "src-tauri/bin/ffmpeg.exe"

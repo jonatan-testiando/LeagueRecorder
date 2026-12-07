@@ -7,6 +7,10 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 
 - S1 (point 5, hygiene): "Higiene: README real, renombrar `tauri-app` → `league-recorder`, mover los `.pt` a LFS/artefactos de release, unificar idioma de identificadores." Scope agreed in this session: real README; rename the npm package only (the Tauri `identifier` and Cargo crate stay, because changing them moves the app data folder and breaks the updater for existing users); `.pt` weights are already git-ignored and untracked (nothing to move); identifier-language unification is not done as a mass rename.
 - S2 (point 2, tests): "Vitest + Testing Library. No intentes cubrir todo: empezá por la lógica pura que ya está separada (`src/core/*.ts`: `matchStats`, `moments`, `time`, `patterns`) ... Sumar `tsc` + tests al CI (hoy solo hay release)."
+- S4 (point 3, commands.rs): "`commands.rs` → `commands/{recording,library,coach,lcu,...}.rs`, siguiendo las features del frontend." Agreed shape: `git mv src-tauri/src/commands.rs src-tauri/src/commands/mod.rs`, then move code verbatim into submodules by area; `mod.rs` re-exports them (`pub use x::*`) so every existing `crate::commands::X` path, the `use commands::{...}` in lib.rs and `generate_handler!` keep compiling unchanged. No command renamed, no signature or behavior change; only visibility (`pub(super)`/`pub(crate)`) and imports may change. `cargo check` and `cargo test` pass with the same test count as before.
+- S5 (point 3, i18n.ts): "`i18n.ts` → un JSON por idioma y por feature". Agreed shape: split the ES dictionary into files under `src/core/i18n/` by its existing sections, merged synchronously in the original order (no lazy loading: that would change behavior). `src/core/i18n.ts` keeps its exact public exports so no importer changes. The merged dictionary is identical (same keys, values and override order) to the one before.
+- S6 (point 3, index.css): "`index.css` → que cada feature tenga su CSS". Agreed shape: split `src/index.css` by its section banners into `src/styles/*.css`; `index.css` becomes the ordered `@import` list so the cascade order is unchanged. The built CSS (`npx vite build`) is identical before and after.
+- S7 (point 1, T5 pilot): "Pasar la inferencia de los `.onnx` a Rust con el crate `ort` ... Se puede migrar script por script (`barras.py`, `camera_snaps.py`, minimapa…), dejando cada uno detrás de la misma interfaz Rust. Así nunca se rompe todo a la vez." Pilot agreed from the explorer map: port `python_scripts/oleadas.py` to Rust (raw-frame ffmpeg reader + color masks + connected components), same JSON output, proven by a parity test against the Python script on the same input.
 - S3 (order): "Mi orden sugerido: 5 → 2 → 3 → 1 → 4 → 6" — user: "me gusta el orden".
 
 ## Tasks
@@ -14,8 +18,11 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - T1 [S1] inline — README + npm package name. commit: 2f0bf68
 - T2 [S2] inline — Vitest setup + characterization tests for src/core pure logic (33 tests: roles, lanes, time, matchStats, benchmarkFormat). commit: 7157caf
 - T3 [S2] inline — CI workflow running tsc + vitest on push/PR (Risk: item 5). commit: see git log (ci: workflow)
-- T4 [S3] later — split god files (commands.rs, i18n.ts, index.css).
-- T5 [S3] later — move ONNX inference from Python to Rust (`ort`).
+- T4a [S4] worker — split commands.rs (cargo test lib 396 passed before/after). commit: refactor(commands)
+- T4b [S5] worker — split i18n.ts (2554 entries byte-identical; tools/i18n_huecos.py adapted). commit: 3a285fa
+- T4c [S6] worker — split index.css (17 built CSS files byte-identical). commit: 4a5b0ce
+- T5a [S7] worker — pilot: oleadas.py → Rust; JSON byte-identical to Python on 2 synthetic videos, HSV identical to OpenCV on all 16.7M colors, cargo test 406 passed. commit: feat(oleadas)
+- T5 [S3] later — remaining scripts: barras, hud_vida, minimap_positions (ort), camera_snaps, yolo_backend, analyzer. Explorer estimate 4-7 weeks total; Python can only leave the installer once all are ported.
 - T6 [S3] later — trim features / real-match regression corpus.
 - T7 [S3] later — release cadence + beta channel.
 
@@ -24,4 +31,7 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - L1 (user): "Vale arranca con lo que mencionaste, me gusta el orden, lo único que me pone a pensar es con qué modelo y qué esfuerzo para esas tareas?"
 - L2: Discovery — `*.pt` already in `.gitignore` and not tracked; earlier claim that they were committed was wrong. Product name is "Wardline", identifier `com.alejandro.tauri-app`.
 - L4: T2 tests characterize existing behavior (no behavior change, so no RED phase); a mutation check (floor→round in time.ts) made them fail, proving they bite. Slice boundary: T1+T2 = ~404 authored lines; T3 starts a new slice.
+- L5 (user): "Sí, tú dale, sigue con todo"
+- L6: T3 native review blocked: no model configured for review-risk/review-resilience (user's global config). Independent verify passed.
 - L3: Working tree had the user's own uncommitted Tailwind changes (package.json, package-lock.json, vite.config.ts) — they are not part of these commits.
+- L7: First pilot worker crashed (Windows 0xC0000409, infra) after writing the port; a second worker reviewed and proved it without changes.

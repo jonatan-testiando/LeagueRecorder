@@ -32,6 +32,7 @@ mod track;
 mod hud;
 mod golpes;
 mod franja;
+mod frames;
 mod oleadas;
 mod barras;
 mod clics;

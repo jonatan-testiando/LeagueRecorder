@@ -5,9 +5,10 @@
 //! tienen que estar empujadas a tu favor, para que sus laners no puedan rotar
 //! a salvar a su jungla". Para eso hace falta saber dónde está cada oleada, y
 //! eso lo dice el minimapa: los súbditos son puntitos azules (los tuyos,
-//! siempre visibles) y rojos (los rivales, con visión). Los lee
-//! `python_scripts/oleadas.py` en los fotogramas clave del vídeo, uno cada
-//! ~4 s, y deja `oleadas.json` en la carpeta de la partida.
+//! siempre visibles) y rojos (los rivales, con visión). Los lee [`leer_video`]
+//! en los fotogramas clave del vídeo, uno cada ~4 s, y deja `oleadas.json` en
+//! la carpeta de la partida. Es el port a Rust de `python_scripts/oleadas.py`,
+//! que se queda en el repositorio sólo para comprobar que los dos dan lo mismo.
 //!
 //! # El macro correcto, escrito
 //!
@@ -447,10 +448,312 @@ pub fn ruta(match_id: &str) -> std::path::PathBuf {
     crate::storage::get_match_dir(match_id).join(FICHERO)
 }
 
-fn script(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
-    let s = crate::cv_analyzer::resolve_resource(app, "python_scripts/oleadas.py")
-        .unwrap_or_else(|| std::path::Path::new("python_scripts/oleadas.py").to_path_buf());
-    s.exists().then_some(s)
+// ------------------------------------------------------------ lectura del vídeo
+//
+// Lo mismo que hacía `python_scripts/oleadas.py`, paso por paso y con los
+// mismos números: mismo ffmpeg, mismos umbrales y el mismo `oleadas.json`.
+// Las tres piezas de OpenCV que usaba (`cvtColor` a HSV, `inRange` y
+// `connectedComponentsWithStats`) están hechas a mano abajo, con su aritmética.
+
+const MAPA: f64 = 14870.0;
+
+/// Diámetro de un súbdito en fracción del ancho del minimapa (10 px de 532 en 1440p).
+const PUNTO: f64 = 0.0188;
+
+type Hsv = [u8; 3];
+
+/// Colores medidos en el minimapa (HSV de OpenCV, tono 0..180): azul
+/// (206,147,74) BGR, tono 104 (las torres aliadas son 97-98: se quedan fuera
+/// por el tono); rojo (37,43,159)-(45,53,205), igual que las torres rivales:
+/// esas se quitan por posición al analizar.
+const AZUL: (Hsv, Hsv) = ([100, 120, 140], [112, 235, 255]);
+const ROJO_1: (Hsv, Hsv) = ([0, 140, 100], [7, 255, 255]);
+const ROJO_2: (Hsv, Hsv) = ([172, 140, 100], [180, 255, 255]);
+
+const HSV_SHIFT: i32 = 12;
+
+/// Las tablas de `RGB2HSV_b` de OpenCV: `saturate_cast<int>` redondea al par.
+fn tablas_hsv() -> &'static ([i32; 256], [i32; 256]) {
+    static T: std::sync::OnceLock<([i32; 256], [i32; 256])> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let (mut s, mut h) = ([0i32; 256], [0i32; 256]);
+        for i in 1..256 {
+            s[i] = ((255 << HSV_SHIFT) as f64 / i as f64).round_ties_even() as i32;
+            h[i] = ((180 << HSV_SHIFT) as f64 / (6.0 * i as f64)).round_ties_even() as i32;
+        }
+        (s, h)
+    })
+}
+
+/// `cv2.cvtColor(.., COLOR_BGR2HSV)` de un píxel de 8 bits: H en 0..180, con
+/// la aritmética entera de OpenCV (no la fórmula en coma flotante).
+fn bgr_a_hsv(b: u8, g: u8, r: u8) -> Hsv {
+    let (t_s, t_h) = tablas_hsv();
+    let (b, g, r) = (b as i32, g as i32, r as i32);
+    let v = b.max(g).max(r);
+    let diff = v - b.min(g).min(r);
+    let vr = if v == r { -1 } else { 0 };
+    let vg = if v == g { -1 } else { 0 };
+    let s = (diff * t_s[v as usize] + (1 << (HSV_SHIFT - 1))) >> HSV_SHIFT;
+    let h = (vr & (g - b)) + (!vr & ((vg & (b - r + 2 * diff)) + (!vg & (r - g + 4 * diff))));
+    let mut h = (h * t_h[diff as usize] + (1 << (HSV_SHIFT - 1))) >> HSV_SHIFT;
+    if h < 0 {
+        h += 180;
+    }
+    [h as u8, s as u8, v as u8]
+}
+
+/// `cv2.inRange`: los dos extremos entran.
+fn en_rango(p: Hsv, (lo, hi): (Hsv, Hsv)) -> bool {
+    (0..3).all(|i| lo[i] <= p[i] && p[i] <= hi[i])
+}
+
+/// Las estadísticas de `connectedComponentsWithStats` de una mancha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Componente {
+    x: i32,
+    y: i32,
+    ancho: i32,
+    alto: i32,
+    area: i32,
+}
+
+/// Manchas de una máscara con 8-conectividad, sin el fondo, en el orden de las
+/// etiquetas de OpenCV. Su algoritmo (Spaghetti, y antes BBDT) recorre la
+/// imagen en bloques de 2×2 y numera cada mancha por el primer bloque en que
+/// aparece; aquí se ordena por lo mismo. El orden importa: es el de los
+/// puntos en `oleadas.json`.
+fn componentes(m: &[bool], w: usize, h: usize) -> Vec<Componente> {
+    let mut visto = vec![false; w * h];
+    let mut pila = Vec::new();
+    let mut out: Vec<(usize, Componente)> = Vec::new();
+    let bloques_fila = w.div_ceil(2);
+    for inicio in 0..w * h {
+        if !m[inicio] || visto[inicio] {
+            continue;
+        }
+        visto[inicio] = true;
+        pila.push(inicio);
+        let (mut x0, mut y0, mut x1, mut y1, mut area, mut bloque) = (w, h, 0, 0, 0, usize::MAX);
+        while let Some(i) = pila.pop() {
+            let (x, y) = (i % w, i / w);
+            area += 1;
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            bloque = bloque.min((y / 2) * bloques_fila + x / 2);
+            for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                    let j = ny * w + nx;
+                    if m[j] && !visto[j] {
+                        visto[j] = true;
+                        pila.push(j);
+                    }
+                }
+            }
+        }
+        let c = Componente {
+            x: x0 as i32,
+            y: y0 as i32,
+            ancho: (x1 - x0 + 1) as i32,
+            alto: (y1 - y0 + 1) as i32,
+            area,
+        };
+        out.push((bloque, c));
+    }
+    out.sort_by_key(|(b, _)| *b);
+    out.into_iter().map(|(_, c)| c).collect()
+}
+
+/// Centros de súbdito de una máscara de color, en píxeles del recorte.
+///
+/// Los súbditos de una oleada se tocan y forman cadenas: una mancha delgada
+/// (de grosor ~ un punto) y larga se trocea en puntos cada `d`. Lo que es
+/// grueso (torres, iconos de campeón) o hueco (aros, inhibidores) se descarta.
+fn puntos(m: &[bool], w: usize, h: usize, d: f64) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    for c in componentes(m, w, h) {
+        let (bw, bh) = (c.ancho as f64, c.alto as f64);
+        let (menor, mayor) = (bw.min(bh), bw.max(bh));
+        if menor < 0.5 * d || menor > 1.45 * d || mayor > 9.0 * d {
+            continue;
+        }
+        if (c.area as f64) < 0.35 * d * d || (c.area as f64 / (c.ancho * c.alto) as f64) < 0.5 {
+            continue;
+        }
+        let k = ((mayor / d).round_ties_even() as i64).max(1);
+        for j in 0..k {
+            let f = (j as f64 + 0.5) / k as f64;
+            if c.ancho >= c.alto {
+                out.push((c.x as f64 + f * bw, c.y as f64 + bh / 2.0));
+            } else {
+                out.push((c.x as f64 + bw / 2.0, c.y as f64 + f * bh));
+            }
+        }
+    }
+    out
+}
+
+/// Los súbditos aliados (azules) y rivales (rojos) de un recorte BGR `w × h`.
+fn detectar(fr: &[u8], w: usize, h: usize, d: f64) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
+    let mut azul = vec![false; w * h];
+    let mut rojo = vec![false; w * h];
+    for (i, px) in fr.chunks_exact(3).take(w * h).enumerate() {
+        let hsv = bgr_a_hsv(px[0], px[1], px[2]);
+        azul[i] = en_rango(hsv, AZUL);
+        rojo[i] = en_rango(hsv, ROJO_1) || en_rango(hsv, ROJO_2);
+    }
+    (puntos(&azul, w, h, d), puntos(&rojo, w, h, d))
+}
+
+/// Un punto del recorte en coordenadas de juego (0..14870, y hacia arriba),
+/// redondeado como `round` de Python: al par.
+fn a_mapa((cx, cy): (f64, f64), w: usize, h: usize) -> [i64; 2] {
+    [
+        (cx / w as f64 * MAPA).round_ties_even() as i64,
+        ((1.0 - cy / h as f64) * MAPA).round_ties_even() as i64,
+    ]
+}
+
+/// `round(t, 2)` de Python: redondeo decimal exacto, al par en el empate.
+/// El formateo de Rust con precisión hace lo mismo.
+fn redondear_2(t: f64) -> f64 {
+    format!("{t:.2}").parse().unwrap_or(t)
+}
+
+/// El instante de una línea de `showinfo`: lo que casa con
+/// `pts_time:\s*([0-9.]+)`. `Some(Err)` si casa pero no es un número ("1.2.3").
+fn pts_time(linea: &[u8]) -> Option<Result<f64, ()>> {
+    const CLAVE: &[u8] = b"pts_time:";
+    let mut desde = 0;
+    while let Some(p) = linea[desde..].windows(CLAVE.len()).position(|v| v == CLAVE) {
+        let mut i = desde + p + CLAVE.len();
+        while i < linea.len() && matches!(linea[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+            i += 1;
+        }
+        let n = linea[i..].iter().take_while(|c| c.is_ascii_digit() || **c == b'.').count();
+        if n > 0 {
+            let s = std::str::from_utf8(&linea[i..i + n]).unwrap_or("");
+            return Some(s.parse::<f64>().map_err(|_| ()));
+        }
+        desde += p + 1;
+    }
+    None
+}
+
+#[derive(Serialize)]
+struct FrameJson {
+    a: Vec<[i64; 2]>,
+    e: Vec<[i64; 2]>,
+    t: f64,
+}
+
+/// Las claves en el orden en que las escribía el script.
+#[derive(Serialize)]
+struct OleadasJson {
+    v: u32,
+    width: i64,
+    height: i64,
+    rect: [f64; 4],
+    frames: Vec<FrameJson>,
+}
+
+#[derive(Debug)]
+pub(crate) enum FalloLectura {
+    /// No se pudo lanzar ffmpeg.
+    Lanzar(std::io::Error),
+    /// ffmpeg falló, faltan instantes o no se pudo escribir el resultado.
+    Leer(String),
+}
+
+/// Lee las oleadas de un vídeo `ancho × alto` y las deja en `salida`. `mm` es
+/// el recorte del minimapa, ya válido. Devuelve fotogramas leídos y súbditos
+/// aliados y rivales en total.
+pub(crate) fn leer_video(
+    ffmpeg: &str,
+    video: &str,
+    salida: &std::path::Path,
+    ancho: i64,
+    alto: i64,
+    mm: crate::minimap::Rect,
+) -> Result<(usize, usize, usize), FalloLectura> {
+    let x0 = (ancho as f64 * mm.0) as i64;
+    let y0 = (alto as f64 * mm.2) as i64;
+    let w = ((ancho as f64 * mm.1) as i64 - x0).div_euclid(2) * 2;
+    let h = ((alto as f64 * mm.3) as i64 - y0).div_euclid(2) * 2;
+    if w <= 0 || h <= 0 {
+        return Err(FalloLectura::Leer(format!("recorte vacío ({w}x{h})")));
+    }
+    let (w, h) = (w as usize, h as usize);
+    let d = PUNTO * w as f64;
+
+    // `showinfo` dice el instante de cada fotograma: con sólo los clave, el
+    // paso no es fijo y no se puede contar fotogramas.
+    let filtro = format!("crop={w}:{h}:{x0}:{y0},showinfo");
+    let peticion = crate::frames::Peticion {
+        video,
+        loglevel: "info",
+        entrada: &["-skip_frame", "nokey"],
+        filtro: Some(&filtro),
+        salida: &["-fps_mode", "passthrough"],
+        pixel: crate::frames::Pixel::Bgr24,
+        ancho: w,
+        alto: h,
+    };
+    // El script dejaba de apuntar instantes si uno no se entendía (su hilo
+    // moría con la excepción): lo mismo aquí.
+    let tiempos = std::sync::Arc::new(std::sync::Mutex::new((Vec::<f64>::new(), false)));
+    let t2 = tiempos.clone();
+    let mut lector = crate::frames::Lector::lanzar(ffmpeg, &peticion, move |linea| {
+        let Ok(mut t) = t2.lock() else { return };
+        if t.1 {
+            return;
+        }
+        match pts_time(linea) {
+            Some(Ok(v)) => t.0.push(v),
+            Some(Err(())) => t.1 = true,
+            None => {}
+        }
+    })
+    .map_err(FalloLectura::Lanzar)?;
+
+    let mut frames = Vec::new();
+    let mut buf = Vec::new();
+    loop {
+        match lector.siguiente(&mut buf) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(e) => return Err(FalloLectura::Leer(format!("leyendo fotogramas: {e}"))),
+        }
+        let (aliados, rivales) = detectar(&buf, w, h, d);
+        frames.push(FrameJson {
+            a: aliados.into_iter().map(|p| a_mapa(p, w, h)).collect(),
+            e: rivales.into_iter().map(|p| a_mapa(p, w, h)).collect(),
+            t: 0.0,
+        });
+    }
+    let estado = lector.terminar().map_err(|e| FalloLectura::Leer(format!("esperando a ffmpeg: {e}")))?;
+    let tiempos = std::mem::take(&mut tiempos.lock().map_err(|_| FalloLectura::Leer("estado interno corrupto".into()))?.0);
+    if !estado.success() || tiempos.len() < frames.len() {
+        return Err(FalloLectura::Leer(format!(
+            "ffmpeg terminó con código {:?} ({} fotogramas, {} instantes)",
+            estado.code(),
+            frames.len(),
+            tiempos.len()
+        )));
+    }
+    for (f, t) in frames.iter_mut().zip(&tiempos) {
+        f.t = redondear_2(*t);
+    }
+    let n = frames.len();
+    let n_a = frames.iter().map(|f| f.a.len()).sum();
+    let n_e = frames.iter().map(|f| f.e.len()).sum();
+    let json = OleadasJson { v: 1, width: ancho, height: alto, rect: [mm.0, mm.1, mm.2, mm.3], frames };
+    let texto = serde_json::to_string(&json).map_err(|e| FalloLectura::Leer(e.to_string()))?;
+    let mut tmp = salida.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    std::fs::write(&tmp, texto).map_err(|e| FalloLectura::Leer(format!("escribiendo {}: {e}", tmp.display())))?;
+    std::fs::rename(&tmp, salida).map_err(|e| FalloLectura::Leer(format!("escribiendo {}: {e}", salida.display())))?;
+    Ok((n, n_a, n_e))
 }
 
 fn leyendo() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
@@ -467,8 +770,8 @@ fn al_dia(match_id: &str) -> bool {
 }
 
 /// ¿Se pueden leer las oleadas de esta partida y aún no se ha hecho?
-pub fn falta(app: &tauri::AppHandle, match_id: &str) -> bool {
-    if al_dia(match_id) || script(app).is_none() {
+pub fn falta(_app: &tauri::AppHandle, match_id: &str) -> bool {
+    if al_dia(match_id) {
         return false;
     }
     let Ok(meta) = crate::storage::get_match_metadata(match_id) else { return false };
@@ -484,46 +787,39 @@ pub fn procesar(app: &tauri::AppHandle, match_id: &str) -> Result<(), String> {
     if al_dia(match_id) {
         return Ok(());
     }
-    let script = script(app).ok_or("Esta instalación no trae el lector de oleadas.")?;
     let meta = crate::storage::get_match_metadata(match_id).map_err(|_| "No se encuentra la partida.")?;
     if !leyendo().lock().map_err(|_| "estado interno corrupto")?.insert(match_id.to_string()) {
         return Ok(());
     }
     let ffmpeg = crate::proc::ffmpeg(app);
-    let (w, h, dur) = crate::proc::video_info(&ffmpeg, &meta.video_path).unwrap_or((1920.0, 1080.0, None));
-    let duracion = dur.unwrap_or(meta.game_duration as f64 + meta.video_offset.unwrap_or(0.0));
-    let mut cmd = std::process::Command::new(crate::cv_analyzer::python_command(app));
-    cmd.arg(script)
-        .arg("--video")
-        .arg(&meta.video_path)
-        .arg("--salida")
-        .arg(ruta(match_id))
-        .arg("--ffmpeg")
-        .arg(&ffmpeg)
-        .arg("--wh")
-        .arg(format!("{}x{}", w as i64, h as i64))
-        .arg("--duracion")
-        .arg(format!("{duracion:.2}"));
-    crate::minimap::pasar_rect(&mut cmd, crate::minimap::rect_de(&meta));
-    crate::proc::hide_console(&mut cmd);
-    let salida = cmd.output();
+    let (w, h, _) = crate::proc::video_info(&ffmpeg, &meta.video_path).unwrap_or((1920.0, 1080.0, None));
+    // Un recorte que no vale se cambia por el fijo, como hacía el script con
+    // el que no le llegaba (`minimap::pasar_rect`).
+    let rect = crate::minimap::rect_de(&meta);
+    let rect = if crate::minimap::rect_valido(rect) {
+        rect
+    } else {
+        log::warn!("minimapa: recorte no válido {rect:?}; las oleadas usan el fijo");
+        crate::minimap::RECT_FIJO
+    };
+    let leido = leer_video(&ffmpeg, &meta.video_path, &ruta(match_id), w as i64, h as i64, rect);
     if let Ok(mut l) = leyendo().lock() {
         l.remove(match_id);
     }
-    match salida {
-        Ok(o) if o.status.success() && ruta(match_id).exists() => Ok(()),
-        Ok(o) => {
-            log::warn!("oleadas: falló {match_id}: {}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or(""));
+    match leido {
+        Ok((n, n_a, n_e)) => {
+            log::info!("oleadas: {match_id}: {n} fotogramas clave, {n_a} súbditos aliados y {n_e} rivales");
+            Ok(())
+        }
+        Err(FalloLectura::Leer(e)) => {
+            log::warn!("oleadas: falló {match_id}: {e}");
             Err("No se pudieron leer las oleadas del vídeo.".into())
         }
-        Err(e) => Err(format!("No se pudo lanzar el lector de oleadas: {e}")),
+        Err(FalloLectura::Lanzar(e)) => Err(format!("No se pudo lanzar el lector de oleadas: {e}")),
     }
 }
 
 pub fn pendientes(app: &tauri::AppHandle) -> Vec<String> {
-    if script(app).is_none() {
-        return Vec::new();
-    }
     crate::storage::load_all_matches()
         .into_iter()
         .filter(|m| !m.is_vod && m.riot_match_id.is_some())
@@ -711,6 +1007,168 @@ mod tests {
         assert!(r.invades[2].lanes.is_empty());
         // Sin ruta (no es jungla, o sin rastro), ninguna.
         assert!(analizar(raw, &tl, &m, 1, 0.0, None, None).invades.is_empty());
+    }
+
+    /// Valores de `cv2.cvtColor(.., COLOR_BGR2HSV)` (OpenCV 4.13 del runtime
+    /// empaquetado), apuntados una vez.
+    #[test]
+    fn hsv_como_opencv() {
+        let casos: [([u8; 3], Hsv); 15] = [
+            ([0, 0, 255], [0, 255, 255]),
+            ([0, 255, 0], [60, 255, 255]),
+            ([255, 0, 0], [120, 255, 255]),
+            ([128, 128, 128], [0, 0, 128]),
+            ([0, 0, 0], [0, 0, 0]),
+            ([255, 255, 255], [0, 0, 255]),
+            ([206, 147, 74], [103, 163, 206]),
+            ([37, 43, 159], [1, 196, 159]),
+            ([45, 53, 205], [2, 199, 205]),
+            ([10, 200, 30], [57, 242, 200]),
+            ([200, 10, 200], [150, 242, 200]),
+            ([1, 2, 3], [15, 170, 3]),
+            ([254, 0, 1], [120, 255, 254]),
+            ([100, 101, 99], [75, 5, 101]),
+            ([0, 128, 255], [15, 255, 255]),
+        ];
+        for ([b, g, r], hsv) in casos {
+            assert_eq!(bgr_a_hsv(b, g, r), hsv, "BGR {b},{g},{r}");
+        }
+    }
+
+    #[test]
+    fn in_range_incluye_los_extremos() {
+        assert!(en_rango([100, 120, 140], AZUL));
+        assert!(en_rango([112, 235, 255], AZUL));
+        assert!(!en_rango([99, 120, 140], AZUL));
+        assert!(!en_rango([113, 235, 255], AZUL));
+        assert!(!en_rango([100, 119, 140], AZUL));
+        assert!(!en_rango([100, 236, 140], AZUL));
+        assert!(!en_rango([100, 120, 139], AZUL));
+        assert!(en_rango([0, 140, 100], ROJO_1) && en_rango([7, 255, 255], ROJO_1));
+        assert!(en_rango([172, 140, 100], ROJO_2) && en_rango([179, 255, 255], ROJO_2));
+    }
+
+    fn mascara(filas: &[&str]) -> (Vec<bool>, usize, usize) {
+        let w = filas[0].len();
+        (filas.iter().flat_map(|f| f.bytes().map(|c| c == b'#')).collect(), w, filas.len())
+    }
+
+    #[test]
+    fn componentes_con_8_conectividad() {
+        let (m, w, h) = mascara(&[
+            "....##", //
+            "#...##",
+            ".#....",
+            "..#..#",
+        ]);
+        let c = componentes(&m, w, h);
+        // La diagonal es una sola mancha. Orden de OpenCV: por bloque de 2×2,
+        // así que la de (0,1) va antes que la de (4,0) aunque empiece una fila
+        // más abajo.
+        assert_eq!(
+            c,
+            [
+                Componente { x: 0, y: 1, ancho: 3, alto: 3, area: 3 },
+                Componente { x: 4, y: 0, ancho: 2, alto: 2, area: 4 },
+                Componente { x: 5, y: 3, ancho: 1, alto: 1, area: 1 },
+            ]
+        );
+        let (vacia, w, h) = mascara(&["...", "..."]);
+        assert!(componentes(&vacia, w, h).is_empty());
+    }
+
+    #[test]
+    fn mide_los_subditos_de_un_fotograma() {
+        let (w, h) = (100usize, 60usize);
+        let mut fr = vec![0u8; w * h * 3];
+        let mut pinta = |x0: usize, y0: usize, bw: usize, bh: usize, bgr: [u8; 3]| {
+            for y in y0..y0 + bh {
+                for x in x0..x0 + bw {
+                    fr[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&bgr);
+                }
+            }
+        };
+        let azul = [206, 147, 74];
+        let rojo = [37, 43, 159];
+        pinta(10, 10, 10, 10, azul); // un súbdito
+        pinta(40, 10, 30, 10, azul); // tres en cadena
+        pinta(60, 30, 30, 30, azul); // grueso: un icono
+        pinta(10, 40, 10, 10, rojo); // un rival
+        let (a, e) = detectar(&fr, w, h, 10.0);
+        assert_eq!(a, [(15.0, 15.0), (45.0, 15.0), (55.0, 15.0), (65.0, 15.0)]);
+        assert_eq!(e, [(15.0, 45.0)]);
+        assert_eq!(a_mapa(a[0], w, h), [2230, 11152]);
+        // `round` de Python: al par en el empate.
+        assert_eq!(a_mapa((50.0, 30.0), w, h), [7435, 7435]);
+        assert_eq!(a_mapa((0.5 * 100.0 / MAPA, 60.0), w, h), [0, 0]);
+        assert_eq!(a_mapa((1.5 * 100.0 / MAPA, 60.0), w, h), [2, 0]);
+    }
+
+    #[test]
+    fn lee_el_instante_de_showinfo() {
+        let l = b"[Parsed_showinfo_1 @ 0000] n:   3 pts:  12000 pts_time:4.004   duration:  16";
+        assert_eq!(pts_time(l), Some(Ok(4.004)));
+        assert_eq!(pts_time(b"pts_time: x pts_time:  7.5"), Some(Ok(7.5)));
+        assert_eq!(pts_time(b"pts_time:1.2.3"), Some(Err(())));
+        assert_eq!(pts_time(b"pts_time:-0.5"), None);
+        assert_eq!(redondear_2(4.125), 4.12);
+        assert_eq!(redondear_2(12.345), 12.35);
+    }
+
+    /// Paridad con OpenCV en los 16,7 M colores. `LR_HSV_OPENCV` es la salida
+    /// de `cv2.cvtColor` sobre todos los BGR en orden (b, g, r), 3 bytes cada uno.
+    #[test]
+    fn hsv_igual_que_opencv_en_todos_los_colores() {
+        let Ok(ruta) = std::env::var("LR_HSV_OPENCV") else { return };
+        let t = std::fs::read(ruta).unwrap();
+        assert_eq!(t.len(), 256 * 256 * 256 * 3);
+        for (i, hsv) in t.chunks_exact(3).enumerate() {
+            let (b, g, r) = ((i >> 16) as u8, (i >> 8) as u8, i as u8);
+            assert_eq!(bgr_a_hsv(b, g, r), [hsv[0], hsv[1], hsv[2]], "BGR {b},{g},{r}");
+        }
+    }
+
+    /// Paridad con `connectedComponentsWithStats(.., 8)`: `LR_CCL_OPENCV` es un
+    /// JSON `[{"w","h","m": "0101…","st": [[x,y,w,h,area]…]}]` sin el fondo.
+    #[test]
+    fn componentes_igual_que_opencv() {
+        let Ok(ruta) = std::env::var("LR_CCL_OPENCV") else { return };
+        let casos: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(ruta).unwrap()).unwrap();
+        for (n, c) in casos.iter().enumerate() {
+            let (w, h) = (c["w"].as_u64().unwrap() as usize, c["h"].as_u64().unwrap() as usize);
+            let m: Vec<bool> = c["m"].as_str().unwrap().bytes().map(|b| b == b'1').collect();
+            let st: Vec<[i32; 5]> = serde_json::from_value(c["st"].clone()).unwrap();
+            let mio: Vec<[i32; 5]> =
+                componentes(&m, w, h).iter().map(|c| [c.x, c.y, c.ancho, c.alto, c.area]).collect();
+            assert_eq!(mio, st, "caso {n} ({w}x{h})");
+        }
+        println!("{} máscaras iguales", casos.len());
+    }
+
+    /// Lee un vídeo con el lector de Rust, para compararlo con el script:
+    /// `LR_OLEADAS_VIDEO`, `LR_OLEADAS_SALIDA`, `LR_OLEADAS_WH` ("2560x1440")
+    /// y `LR_FFMPEG`. Usa el recorte fijo.
+    #[test]
+    fn oleadas_de_un_video() {
+        let (Ok(video), Ok(salida), Ok(wh), Ok(ffmpeg)) = (
+            std::env::var("LR_OLEADAS_VIDEO"),
+            std::env::var("LR_OLEADAS_SALIDA"),
+            std::env::var("LR_OLEADAS_WH"),
+            std::env::var("LR_FFMPEG"),
+        ) else {
+            return;
+        };
+        let (w, h) = wh.split_once('x').unwrap();
+        let r = leer_video(
+            &ffmpeg,
+            &video,
+            std::path::Path::new(&salida),
+            w.parse().unwrap(),
+            h.parse().unwrap(),
+            crate::minimap::RECT_FIJO,
+        );
+        println!("{r:?}");
+        assert!(r.is_ok());
     }
 
     /// `MIS_PARTIDAS_DIR=... cargo test --lib oleadas_en_mis_partidas -- --nocapture`

@@ -1,0 +1,55 @@
+/* =========================================================================
+   Transición de panel. Navegar es lo que más se hace: un fundido corto, solo
+   de opacidad (120 ms), y nada si la navegación vino del teclado (Ctrl K,
+   Intro sobre el rail), que ya sabe adónde va. Ver core/navOrigin.ts.
+   ========================================================================= */
+.panel-enter { animation: panel-fade var(--t-nav) var(--e-out) backwards; }
+@keyframes panel-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+:root[data-nav="kbd"] .panel-enter { animation: none; }
+
+/* Punto de grabacion. La app siempre encendida necesita que su estado mas
+   importante se lea sin buscarlo. */
+.rec-dot {
+  position: relative;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--signal);
+}
+/* El halo se expande con transform y se apaga con opacidad: animar
+   box-shadow repintaba el punto en cada fotograma, siempre, mientras graba.
+   Tres latidos al empezar y quieto: un bucle infinito, aunque sea de 8 px y
+   en el compositor, obliga a recomponer y presentar la ventana entera a la
+   frecuencia del monitor durante toda la partida (medido: 22 % de un núcleo y
+   6 % de la GPU a 240 Hz). Que sigue grabando lo dice el cronómetro de al
+   lado, que cambia cada segundo. */
+.rec-dot::after,
+.cap__dot--rec::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--signal);
+  animation: rec-ring 2s var(--e-out) 3;
+  pointer-events: none;
+}
+@keyframes rec-ring {
+  from { transform: scale(1); opacity: 0.5; }
+  to { transform: scale(2.4); opacity: 0; }
+}
+
+.metric { min-width: 84px; }
+
+/* Muestras de color de la leyenda de la linea de tiempo */
+.mtl-legend span { display: inline-flex; align-items: center; }
+.mtl-legend i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
+  margin-right: 6px;
+}

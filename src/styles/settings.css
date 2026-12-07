@@ -1,0 +1,363 @@
+/* =========================================================================
+   Ajustes.
+
+   Lo que habia: diez tarjetas del mismo peso en una rejilla de dos columnas,
+   con alturas dispares y huecos entre medias. Y dentro, tres cosas distintas
+   presentadas igual: ajustes que cambian algo, ESTADO que solo se comprueba
+   (¿hay dispositivo de audio?, ¿está ffmpeg?) y DOCUMENTACIÓN (cuatro viñetas
+   explicando cómo funciona la detección de partidas). Con todo al mismo nivel,
+   la clave de la API — que se toca una vez en la vida — pesaba lo mismo que la
+   calidad de vídeo.
+
+   Ahora: el estado arriba en una tira, los ajustes en una columna de filas
+   ordenadas por frecuencia de uso, y la documentación plegada al final. Las
+   filas son las mismas `.drow` del inspector del reproductor: una pantalla que
+   se lee en vertical y con todos los controles en la misma vertical.
+   ========================================================================= */
+.setpage {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-6) var(--space-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+/* Ancho de lectura: una fila de ajuste de 1400px separa tanto la etiqueta de su
+   control que dejan de leerse como pareja. El limite va en los hijos y no en el
+   contenedor, para que la barra de scroll siga en el borde de la ventana.
+   Alineado a la izquierda, como el resto de la app: el padding del contenedor
+   es toda la separacion que necesita contra el rail. */
+.setpage > * {
+  width: 100%;
+  max-width: 860px;
+}
+
+/* --- tira de estado ----------------------------------------------------- */
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-1);
+  border: 1px solid var(--glass-line-soft);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1);
+}
+.status__item { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.status__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
+.status__dot[data-tone="ok"] { background: var(--win); }
+.status__dot[data-tone="warn"] { background: var(--gold); }
+.status__label {
+  font-family: var(--font-sans);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--faint);
+}
+.status__value {
+  font-size: var(--fs-13);
+  color: var(--text);
+  max-width: 34ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- fila de ajuste ----------------------------------------------------- */
+/* La variante de ajustes da aire y sitio al control; la del inspector es solo
+   etiqueta y cifra. */
+.drow--set {
+  align-items: center;
+  gap: var(--space-6);
+  padding: var(--space-3) 0;
+}
+.drow--set > div:first-child { min-width: 0; }
+.drow__label { display: block; font-size: var(--fs-14); color: var(--text); }
+.drow__desc {
+  display: block;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--faint);
+  margin-top: 2px;
+  max-width: 58ch;
+}
+.drow__control {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  justify-content: flex-end;
+  min-width: 240px;
+}
+
+/* --- campos ------------------------------------------------------------- */
+/* Estaban repetidos ocho veces con el mismo bloque de estilos inline. */
+.field {
+  background: var(--sunken);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-control);
+  box-shadow: var(--inset-sunken);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-13);
+  padding: 6px var(--space-3);
+  outline: none;
+  min-width: 0;
+  flex: 1;
+}
+.field:focus-visible { border-color: var(--cool); }
+.field--num { flex: 0 0 76px; text-align: center; }
+.field--path { flex: 1; }
+
+.check {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--cool);
+  cursor: pointer;
+}
+
+/* --- barra de descarga de la actualizacion ------------------------------ */
+.upd { display: flex; align-items: center; gap: var(--space-2); width: 100%; }
+.upd__track {
+  flex: 1;
+  height: 4px;
+  background: var(--sunken);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+  box-shadow: var(--inset-sunken);
+}
+.upd__fill {
+  display: block;
+  height: 100%;
+  background: var(--cool);
+  border-radius: var(--radius-full);
+  /* Avance con scaleX (--p de 0 a 1), no con width: no recalcula la maquetación. */
+  transform-origin: left;
+  transform: scaleX(var(--p, 0));
+  transition: transform var(--t-base) var(--e-move);
+}
+
+/* Aviso de actualizacion lista, en el hueco de la version de la barra lateral.
+   Sustituye al "v1.2.11" en vez de anadir un modal encima: se ve, pero no corta
+   lo que estabas haciendo. */
+.updpill__track {
+  margin-top: 6px;
+  height: 3px;
+  border-radius: var(--radius-full);
+  background: var(--sunken);
+  overflow: hidden;
+}
+.updpill__fill {
+  height: 100%;
+  background: var(--action);
+  border-radius: var(--radius-full);
+  transform-origin: left;
+  transform: scaleX(var(--p, 0));
+  transition: transform var(--t-base) var(--e-move);
+}
+.upd-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--ground) 90%, transparent);
+  backdrop-filter: blur(6px);
+  /* Aparece fundido, como en la demo: un velo que aparece de golpe se lee
+     como un fallo, no como un tránsito. */
+  animation: updv-in var(--t-base) var(--e-out) both;
+}
+
+.updpill {
+  margin-top: var(--space-2);
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 8px 11px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  cursor: default;
+  text-align: left;
+  transition: background var(--t-quick) var(--e-move),
+    border-color var(--t-quick) var(--e-move);
+}
+/* Lista para instalar: pide un clic, así que habla en oro (instalar ES la
+   acción de esta superficie). */
+.updpill--lista { cursor: pointer; border-color: var(--brand); color: var(--text); font-weight: 500; }
+.updpill--lista:hover { background: var(--raised); }
+.updpill__dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--brand);
+  flex: none;
+  /* Unos latidos al aparecer y quieto: la actualización puede esperar días y
+     un bucle infinito recompone la ventana a la frecuencia del monitor. */
+  animation: updpill-lat 1.6s ease-in-out 3;
+}
+@keyframes updpill-lat { 50% { opacity: 0.35; } }
+
+/* Velo de instalacion. El instalador va en silencio y la app tiene que cerrarse
+   para poder reemplazar su propio .exe, asi que hay unos segundos con todo
+   apagado. Sin avisar, eso se lee como que el programa se ha caido. */
+.updv {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg-app) 82%, transparent);
+  backdrop-filter: var(--glass-blur);
+  animation: updv-in var(--t-base) var(--e-out) both;
+}
+@keyframes updv-in { from { opacity: 0; } to { opacity: 1; } }
+.updv__card {
+  width: min(420px, 82vw);
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  text-align: center;
+  background: var(--surface-1);
+  border: 1px solid var(--glass-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3);
+}
+.updv__title { font-weight: 500; color: var(--text); }
+.updv__note { font-size: var(--fs-12); color: var(--text-muted); line-height: 1.5; }
+
+/* --- plegables ---------------------------------------------------------- */
+.fold { border-top: 1px solid var(--line-soft); padding-top: var(--space-3); }
+.fold summary {
+  list-style: none;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  color: var(--faint);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.fold summary::-webkit-details-marker { display: none; }
+.fold summary::after { content: "+"; margin-left: auto; font-size: var(--fs-13); }
+.fold[open] summary::after { content: "−"; }
+.fold summary:hover { color: var(--text); }
+.fold--warn summary { color: var(--gold); }
+.fold__list {
+  margin: var(--space-3) 0 0;
+  padding-left: var(--space-4);
+  font-size: var(--fs-13);
+  line-height: 1.6;
+  color: var(--muted);
+}
+.fold__list li { margin-bottom: 4px; }
+
+/* --- Tu impacto -------------------------------------------------------
+   El puesto solo dice "eres el cuarto". El desglose dice por qué, y para eso
+   las cuatro partes tienen que leerse como una sola figura: misma línea de
+   base, mismo eje, y el signo a la vista. De ahí la barra divergente en vez de
+   cuatro cifras en fila. */
+.imp__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.imp__rank {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-metric);
+  font-weight: 500;
+  line-height: 1;
+  color: var(--text);
+}
+.imp__pct { font-size: var(--fs-16); margin-left: auto; }
+.imp__row {
+  display: grid;
+  grid-template-columns: 74px 1fr 56px;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 3px 0;
+}
+.imp__rowName { font-size: var(--fs-12); color: var(--muted); }
+/* El carril lleva el cero en el centro: a la izquierda lo que restó, a la
+   derecha lo que sumó. Sin el eje, un −0,04 y un +0,04 se dibujan igual. */
+.imp__track {
+  position: relative;
+  height: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.imp__track::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--line);
+}
+.imp__bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: var(--radius-sm);
+}
+.imp__rowNum { font-size: var(--fs-12); text-align: right; }
+.imp__total {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-12);
+}
+
+/* --- Procesado del vídeo (posiciones del minimapa) --------------------- */
+.mm__bar {
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  overflow: hidden;
+  margin: var(--space-2) 0;
+}
+.mm__fill {
+  height: 100%;
+  background: var(--action);
+  border-radius: var(--radius-full);
+  transition: width var(--t-base) var(--e-move);
+}
+.mm__row { display: flex; align-items: center; gap: var(--space-3); }
+
+/* Tramos de presión absorbida. Rejilla propia: la del scoreboard
+   (.insp__player) tiene cinco columnas fijas y aquí sólo hay tres, así que la
+   hora y el texto se solapaban. */
+.insp__press {
+  display: grid;
+  grid-template-columns: 52px 1fr auto;
+  align-items: baseline;
+  gap: var(--space-3);
+  width: 100%;
+  padding: 6px 4px;
+  border: none;
+  background: none;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.insp__press:hover { background: var(--surface-2); }
+.insp__press + .insp__press { border-top: 1px solid var(--line); }
+.insp__pressWhat { font-size: var(--fs-13); color: var(--text); }
+.insp__pressGain { font-size: var(--fs-12); color: var(--muted); text-align: right; }

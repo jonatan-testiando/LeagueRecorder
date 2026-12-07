@@ -1,0 +1,95 @@
+/* =========================================================================
+   Primitivos de UI
+   ========================================================================= */
+/* Los botones hablan en sans y a 14/13 px: en mono de 12 px con tracking, el
+   verbo del botón ("Revisar esta partida") se leía como un comando. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  font-family: var(--font-sans);
+  font-size: var(--fs-14);
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: 0;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  box-shadow: none;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  transition: transform var(--t-press) var(--e-out),
+    background-color var(--t-hover) var(--e-color),
+    border-color var(--t-hover) var(--e-color),
+    color var(--t-hover) var(--e-color);
+}
+.btn--md { padding: 8px var(--space-4); }
+.btn--sm { padding: 5px var(--space-3); font-size: var(--fs-13); }
+/* Pulsar: responde en el pointerdown (:active), no al soltar. Gana a la regla
+   global de button:active, que desplaza 1 px. */
+.btn:active:not(:disabled):not([data-loading]) { transform: scale(var(--pop-scale)); }
+.btn__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Cargando: el spinner ocupa el sitio del icono y el texto pasa a gerundio
+   («Comprobando…»). No se apaga el botón entero, solo deja de responder. */
+.btn[data-loading] { cursor: progress; }
+.btn__spinner {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  animation: spin 0.8s linear infinite;
+}
+.btn--sm .btn__spinner { width: 12px; height: 12px; }
+
+/* El botón es la superficie más pequeña de la app y por eso es donde más se
+   nota que hay volumen: filo iluminado arriba, cuerpo, y base un punto más
+   oscura. Al pulsarlo se apaga el filo y la sombra se le mete dentro — es lo
+   mismo que hace el desplazamiento de 1px, dicho con luz. */
+.btn--primary {
+  background: linear-gradient(
+    152deg,
+    color-mix(in srgb, #fff 8%, var(--action)) 0%,
+    var(--action) 55%,
+    color-mix(in srgb, var(--ground) 30%, var(--action)) 100%
+  );
+  color: var(--on-action);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+.btn--ghost {
+  background: transparent;
+  border-color: var(--hair-strong);
+  color: var(--text);
+}
+/* El fantasma pequeño habla en --muted: en --text competía con la acción de
+   la pantalla, y en --faint («Descargar», «Quitar») apenas se veía. */
+.btn--ghost.btn--sm { color: var(--muted); }
+.btn--ghost[aria-pressed="true"] { background: var(--surface-2); color: var(--text); border-color: var(--glass-line); }
+
+.btn--danger { background: transparent; border-color: transparent; color: var(--faint); }
+
+.btn--icon {
+  background: transparent;
+  border-color: transparent;
+  color: var(--faint);
+  padding: var(--space-2);
+}
+
+/* Hover solo con ratón: en una pantalla táctil el hover se queda pegado
+   después de tocar. */
+@media (hover: hover) and (pointer: fine) {
+  .btn--primary:hover:not(:disabled) {
+    background: linear-gradient(
+      152deg,
+      color-mix(in srgb, #fff 12%, var(--action-hover)) 0%,
+      var(--action-hover) 60%,
+      var(--action) 100%
+    );
+    box-shadow: 0 6px 20px -10px color-mix(in srgb, var(--action) 55%, transparent);
+  }
+  .btn--ghost:hover:not(:disabled) { background: var(--surface-2); border-color: var(--glass-line); color: var(--text); }
+  .btn--danger:hover:not(:disabled) { background: var(--danger-soft); color: var(--loss); }
+  .btn--icon:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+}

@@ -1,0 +1,58 @@
+/* =========================================================================
+   View Transitions (core/movimiento.ts, core/navegar.ts). La raíz no se
+   anima: el raíl y la barra se quedan quietos y solo se mueven la pantalla
+   (`main`, `pantalla`), el título de la barra (`titulo`) y, al abrir o cerrar
+   una partida, el retrato (`retrato`). Todo en el compositor: el vuelo del
+   retrato lo rehace `vueloEnCompositor` solo con transform, y al abrir o
+   cerrar una partida el título no se desenfoca (un filtro que mueve píxeles
+   tampoco se compone, y entonces el hilo principal está montando el
+   reproductor).
+   ========================================================================= */
+::view-transition { pointer-events: none; }
+::view-transition-old(root),
+::view-transition-new(root) { animation: none; }
+:root[data-vt]::view-transition-group(*) { animation-duration: var(--t-nav-in); animation-timing-function: var(--e-out); }
+
+/* Cambiar de pantalla: la de antes se va en 90 ms, la nueva llega en 220 ms
+   subiendo 10 px (bajando si se va hacia arriba en el raíl). La primera visita
+   solo funde: el movimiento lo ponen sus bloques escalonados. */
+/* La dirección va en keyframes distintos y no en una variable de la raíz: una
+   variable en <html> se hereda y obliga a recalcular el estilo de TODO el
+   documento cada vez que cambia. */
+:root[data-vt="nav"]::view-transition-old(pantalla) { animation: vt-sale var(--t-nav-out) var(--e-out) both; }
+:root[data-vt="nav"]::view-transition-new(pantalla) { animation: vt-llega var(--t-nav-in) var(--e-out) both; }
+:root[data-vt="nav"][data-dir="up"]::view-transition-old(pantalla) { animation-name: vt-sale-arriba; }
+:root[data-vt="nav"][data-dir="up"]::view-transition-new(pantalla) { animation-name: vt-llega-arriba; }
+:root[data-vt="nav"][data-primera]::view-transition-new(pantalla) { animation-name: vt-funde; }
+@keyframes vt-sale { to { opacity: 0; transform: translateY(calc(var(--rise-nav) * -0.4)); } }
+@keyframes vt-llega { from { opacity: 0; transform: translateY(var(--rise-nav)); } }
+@keyframes vt-sale-arriba { to { opacity: 0; transform: translateY(calc(var(--rise-nav) * 0.4)); } }
+@keyframes vt-llega-arriba { from { opacity: 0; transform: translateY(calc(var(--rise-nav) * -1)); } }
+@keyframes vt-funde { from { opacity: 0; } }
+
+/* El título de la barra cruza con 3 px de desenfoque: se lee como una sola
+   palabra que cambia, no como dos textos superpuestos. */
+:root[data-vt]::view-transition-old(titulo) { animation: vt-titulo-sale var(--t-nav-out) var(--e-out) both; }
+:root[data-vt]::view-transition-new(titulo) { animation: vt-titulo-llega var(--t-nav-in) var(--e-out) both; }
+@keyframes vt-titulo-sale { to { opacity: 0; filter: blur(3px); } }
+@keyframes vt-titulo-llega { from { opacity: 0; filter: blur(3px); } }
+:root[data-vt="open"]::view-transition-old(titulo),
+:root[data-vt="back"]::view-transition-old(titulo) { animation-name: vt-funde-fuera; }
+:root[data-vt="open"]::view-transition-new(titulo),
+:root[data-vt="back"]::view-transition-new(titulo) { animation-name: vt-funde; }
+@keyframes vt-funde-fuera { to { opacity: 0; } }
+
+/* Abrir y cerrar una partida: solo vuela el retrato (340 ms, ease-in-out
+   fuerte). La pantalla NO entra en la transición: con el reproductor dentro,
+   el navegador repintaba en cada fotograma la instantánea de toda la pantalla
+   con el vídeo arrancando, y se perdían ~40 fotogramas (medido). El
+   reproductor entra con su propio fundido y la Biblioteca, al volver, con el
+   suyo (VideoPlayer y Shown); los dos en una capa del compositor. */
+:root[data-vt="open"] .app-main,
+:root[data-vt="back"] .app-main { view-transition-name: none !important; }
+:root[data-vt="open"]::view-transition-group(retrato),
+:root[data-vt="back"]::view-transition-group(retrato) {
+  animation-duration: var(--t-share);
+  animation-timing-function: var(--e-inout);
+  transform-origin: 0 0;
+}

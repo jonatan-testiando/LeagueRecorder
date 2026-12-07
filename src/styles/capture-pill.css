@@ -1,0 +1,88 @@
+/* =========================================================================
+   Píldora de captura (barra de título). Cinco estados, un solo sitio: lo que
+   antes era la caja del pie del rail, que no se veía dentro del reproductor.
+   El filo de la píldora lleva el tono: neutro (listo), rojo (grabando, disco),
+   oro (procesando, sin sonido, clave de Riot).
+   ========================================================================= */
+.cap {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--text) 3%, var(--panel));
+  box-shadow: inset 0 0 0 1px var(--hair);
+  font-family: var(--font-sans);
+  font-size: var(--fs-12);
+  font-weight: 400;
+  color: var(--muted);
+  white-space: nowrap;
+  animation: pop-in var(--t-quick) var(--e-out) both;
+}
+.cap[data-tone="signal"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--signal) 30%, transparent); }
+.cap[data-tone="gold"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 24%, transparent); }
+.cap--tight { padding-right: 4px; }
+button.cap { cursor: pointer; }
+button.cap:hover { background: var(--raised); }
+button.cap:not(:disabled):active { transform: none; }
+.cap__main { color: var(--text); }
+.cap__sub { color: var(--faint); }
+.cap__dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.cap__dot--ready { background: var(--cool); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cool) 18%, transparent); }
+.cap__dot--rec { position: relative; background: var(--signal); }
+.cap__sep { width: 1px; height: 14px; flex-shrink: 0; background: var(--hair-strong); }
+.cap__hint { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--faint); }
+.cap__pct { color: var(--brand); font-variant-numeric: tabular-nums; }
+.cap__bar {
+  width: 40px;
+  height: 4px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  background: var(--sunken);
+  box-shadow: var(--inset-sunken);
+  overflow: hidden;
+}
+.cap__bar > span {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: linear-gradient(90deg, var(--brand), var(--action-hover));
+  /* El avance se pinta con scaleX (--p de 0 a 1): animar width recalcula la
+     maquetación en cada paso. */
+  transform-origin: left;
+  transform: scaleX(var(--p, 0));
+  transition: transform var(--t-base) var(--e-move);
+}
+/* Sin cifra del backend: la barra no finge un porcentaje, recorre. */
+.cap__bar--indet > span {
+  width: 40%;
+  animation: cap-indet 1.4s var(--e-move) infinite;
+}
+@keyframes cap-indet {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+.cap__fix {
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--raised);
+  box-shadow: inset 0 1px 0 var(--rim), inset 0 0 0 1px var(--hair);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  cursor: pointer;
+}
+.cap__fix:hover { background: color-mix(in srgb, var(--text) 8%, var(--raised)); }
+.cap__fix:not(:disabled):active { transform: none; }

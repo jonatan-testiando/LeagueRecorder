@@ -1,0 +1,322 @@
+/* =========================================================================
+   Piel A · el marco (2026-10-29). El raíl del launcher de Riot: sube hasta
+   arriba con la marca, solo iconos (72 px) y el nombre de cada sección en
+   una etiqueta que sale al pasar el ratón o con el teclado. Ya no se pliega
+   con el reproductor: mide siempre lo mismo. La barra de título va a su
+   derecha, sobre el fondo, sin franja ni filo.
+   ========================================================================= */
+.app-col {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.rail {
+  align-items: center;
+  padding: 14px 12px 12px;
+  background: var(--sunken);
+  box-shadow: none;
+  /* Las etiquetas salen fuera del raíl: nada de recortes. */
+  overflow: visible;
+  clip-path: none;
+  transition: none;
+  position: relative;
+  z-index: 20;
+}
+.rail__brand {
+  height: 34px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 14px;
+  flex-shrink: 0;
+}
+.rail__nav {
+  align-items: center;
+  width: 100%;
+  gap: 6px;
+}
+.nav-btn {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+  border-radius: var(--radius-full);
+}
+.nav-btn > svg { position: relative; }
+.nav-btn--active {
+  background: transparent;
+  box-shadow: none;
+}
+/* El círculo de la sección activa: uno solo, que se desplaza hasta el botón
+   activo con un muelle sin rebote. Lo coloca App (`colocarPildora`) con
+   `transform`, que anima el compositor: ni layout ni JS por fotograma. La
+   curva es la de un muelle con amortiguamiento crítico, 1 − (1 + kt)·e^(−kt)
+   con k ≈ 9,2, muestreada para `linear()`. */
+.rail__nav { position: relative; }
+.rail__pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-full);
+  background: var(--raised);
+  box-shadow: inset 0 1px 0 var(--rim);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform;
+  transition: transform var(--t-indicator) var(--e-spring);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail__pill { transition: none; }
+}
+/* La etiqueta, ahora emergente: aparece a los 300 ms (pasar por encima no
+   la dispara) y al instante con el teclado. */
+.rail .nav-btn__label {
+  position: absolute;
+  left: calc(100% + 12px);
+  top: 50%;
+  flex: none;
+  padding: 6px 12px;
+  border-radius: var(--radius-full);
+  background: var(--overlay);
+  color: var(--text);
+  font-size: var(--fs-13);
+  font-weight: 700;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 40;
+  box-shadow: var(--shadow-2), inset 0 0 0 1px var(--hair);
+  opacity: 0;
+  transform: translate(-4px, -50%) scale(0.97);
+  transform-origin: left center;
+  transition:
+    opacity var(--t-quick-exit) var(--e-out),
+    transform var(--t-quick-exit) var(--e-out);
+}
+.rail .nav-btn:hover .nav-btn__label {
+  opacity: 1;
+  transform: translate(0, -50%) scale(1);
+  transition:
+    opacity var(--t-quick) var(--e-out) 300ms,
+    transform var(--t-quick) var(--e-out) 300ms;
+}
+.rail .nav-btn:focus-visible .nav-btn__label {
+  opacity: 1;
+  transform: translate(0, -50%) scale(1);
+  transition-delay: 0s;
+}
+/* Partidas por revisar: la insignia roja del launcher, bajo el icono. */
+.rail .nav-btn__count {
+  position: absolute;
+  bottom: 1px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 18px;
+  height: 15px;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 15px;
+  text-align: center;
+  color: #f2efe9;
+  background: #d4002a;
+  box-shadow: 0 0 0 2px var(--sunken);
+}
+.rail .nav-btn__live {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  margin: 0;
+  box-shadow: 0 0 0 2px var(--sunken);
+}
+/* Los grupos, como filos cortos entre iconos. */
+.rail .nav-grp {
+  width: 24px;
+  height: 1px;
+  padding: 0;
+  margin: 8px auto;
+  font-size: 0;
+  color: transparent;
+  background: var(--hair-strong);
+  overflow: hidden;
+}
+.rail .nav-grp:first-child { display: none; }
+/* El perfil se queda en el emblema; el rango, en su título. */
+.rail .rail-profile {
+  padding: 4px;
+  background: transparent;
+  box-shadow: none;
+  justify-content: center;
+}
+.rail .rail-profile__emblem { width: 34px; height: 34px; }
+.rail .rail-profile__text { display: none; }
+.rail .rail-version { font-size: 11px; }
+.rail .updpill {
+  width: 48px;
+  justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
+  font-size: 0;
+}
+.rail .updpill .updpill__dot { margin: 0; }
+
+.titlebar {
+  background: transparent;
+  border-bottom: 0;
+  /* Por encima del contenido: las etiquetas del título (el detalle de la
+     partida) cuelgan sobre la fila de debajo. */
+  position: relative;
+  z-index: 30;
+}
+.titlebar__drag {
+  /* Tres columnas: los lados reparten igual y el buscador queda centrado; si
+     el estado de la derecha no cabe en su mitad, cede el título, no el buscador. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(auto, 1fr);
+  gap: 12px;
+  /* Los mismos 12 px que el relleno de las páginas: el título cae en su borde. */
+  padding-left: 12px;
+}
+.titlebar__start {
+  view-transition-name: titulo;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.titlebar__brand { width: auto; }
+.titlebar__center { flex: none; }
+.titlebar__end {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+.titlebar__search {
+  width: clamp(200px, 26vw, 360px);
+  height: 32px;
+  border-radius: var(--radius-full);
+  background: var(--sunken);
+  padding: 0 8px 0 14px;
+}
+/* Estrecho, el estado cede su coletilla («· se activa al entrar en partida»)
+   y el disco libre, que sigue en el pie de la Biblioteca: el título de la
+   pantalla va antes. */
+@media (max-width: 1200px) {
+  .titlebar .cap__sub,
+  .titlebar__free { display: none; }
+}
+/* El título de la pantalla en la barra (ScreenTitle). */
+.screen-title {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  animation: screen-title-in 120ms ease-out;
+}
+/* Título y censo en UNA línea, sobre la misma base: apilados en 48 px, el
+   título quedaba pegado al borde de arriba y más alto que el buscador.
+   Relativo: de aquí cuelgan las etiquetas del subtítulo, fuera de su recorte.
+   Si no cabe, cede el censo antes que el título. */
+.screen-title__txt {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.screen-title__txt > .screen-title__h1 { flex: 0 1 auto; }
+.screen-title__txt > .screen-title__sub { flex: 0 1000 auto; min-width: 0; }
+/* Pantallas de datos centradas en --content-max: a partir de ese ancho el
+   contenido se separa del raíl y el título lo sigue. Cuenta el relleno de
+   12 px de la página, que es también el de la barra. */
+.screen-title--content {
+  margin-left: max(0px, calc((100vw - var(--rail-w) - var(--content-max) - 24px) / 2));
+}
+.screen-title--wide {
+  margin-left: max(0px, calc((100vw - var(--rail-w) - var(--content-wide) - 24px) / 2));
+}
+.screen-title--form {
+  margin-left: max(0px, calc((100vw - var(--rail-w) - var(--form-max) - 24px) / 2));
+}
+.screen-title__h1 {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-20);
+  line-height: 24px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.screen-title__sub {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: 16px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.screen-title__extra {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* Un botón de icono de la barra que abre algo en la página (Coach, «Cómo se
+   calcula»): abierto, se queda en lámina. */
+.screen-title__extra .btn--icon[aria-expanded="true"] { background: var(--raised); color: var(--text); }
+
+/* Miga de las pantallas de detalle (una partida, un clip, un error): la
+   lista de la que vienes, que vuelve a ella, y lo que estás viendo. Si no
+   cabe, cede el nombre de la lista; lo demás no cede, salvo un nombre que
+   escribe el usuario (`--fit`), que puede ser largo. */
+.crumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+.crumb__back {
+  flex: 0 10 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color var(--t-hover) var(--e-color);
+}
+.crumb__back:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.crumb__sep { flex: none; color: var(--faint); }
+.crumb__face {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+  box-shadow: 0 0 0 1px var(--hair-strong);
+}
+.crumb__name { flex: none; }
+.crumb__name--fit { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Con un nombre largo que ya cede, la lista se queda entera: es una palabra. */
+.crumb:has(.crumb__name--fit) .crumb__back { flex: none; }
+@media (hover: hover) and (pointer: fine) {
+  .crumb__back:hover { color: var(--text); }
+}

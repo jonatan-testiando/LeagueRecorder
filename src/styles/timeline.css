@@ -1,0 +1,40 @@
+/* =========================================================================
+   Linea de tiempo de partida
+   ========================================================================= */
+.mtl { margin-top: var(--space-2); }
+.mtl__plot { position: relative; width: 100%; }
+.mtl__plot svg { display: block; width: 100%; height: 100%; }
+
+/* Sin transicion: lo que sigue al cursor se pega a el. */
+.mtl__scrub {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--cool);
+  pointer-events: none;
+}
+/* El tip y el eje son tiempos del vídeo: mono, que es su sitio. */
+.mtl__tip {
+  position: absolute;
+  top: -6px;
+  transform: translateX(-50%);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  color: var(--ground);
+  background: var(--cool);
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.mtl__axis {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+  margin-top: 2px;
+}

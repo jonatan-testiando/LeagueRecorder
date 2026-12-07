@@ -1,0 +1,112 @@
+/* =========================================================================
+   Tarjetas y filas interactivas
+   ========================================================================= */
+/* Sin animación de entrada: la pantalla ya entra con su fundido, y una
+   tarjeta que se asienta cada vez que vuelves a ella es ruido (movimiento.md:
+   el escalonado es solo para la primera visita a Hoy). Quien quiera entrar
+   con card-in lo pide con .card--in. */
+.card {
+  background: var(--surface-1);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 1px 0 var(--rim), var(--shadow-1);
+}
+
+/* Superficie principal de una pantalla: la que contesta a la pregunta con la
+   que has entrado. Lleva la aureola además del brillo, y solo puede haber una
+   por pantalla — si dos superficies piden la mirada, no la pide ninguna. */
+.surface-hero {
+  position: relative;
+  overflow: hidden;
+  background: var(--halo), var(--surface-1);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 1px 0 var(--rim), var(--shadow-2);
+}
+/* El hover no desplaza el elemento: cambia el fondo y el borde, y punto. Mover
+   la fila bajo el cursor en una lista densa produce temblor, y a 350ms con
+   sobreimpulso se siente como un juguete. 80ms se percibe como respuesta. */
+.card-interactive {
+  transition: border-color var(--t-instant) var(--e-move),
+    background-color var(--t-instant) var(--e-move);
+}
+.card-interactive:hover {
+  border-color: var(--glass-line);
+  background: var(--surface-2);
+}
+/* Sin `animation: card-in`: esta fila la pinta una lista virtualizada
+   (@tanstack/react-virtual en MatchGallery), así que se monta y se desmonta al
+   hacer scroll. Con la animación de entrada puesta, se redisparaba cada vez que
+   una fila volvía al DOM y desplazarse era un desfile de filas apareciendo. */
+.game-row {
+  background: var(--bg-card);
+  transition: background-color var(--t-instant) var(--e-move),
+    border-color var(--t-instant) var(--e-move);
+}
+/* La fila no lleva brillo en reposo y sí al pasar por encima. Con brillo fijo,
+   veinte filas seguidas son veinte degradados apilados y la lista se lee como
+   una persiana; al iluminarse solo la de debajo del cursor, el brillo pasa a
+   ser información. */
+.game-row:hover {
+  background: var(--surface-2);
+  border-color: var(--glass-line);
+}
+
+/* Entrada suave de tarjetas/paneles. El desplazamiento escala con el tamaño del
+   elemento: 4px para una tarjeta, no 10. A más distancia, el ojo lo lee como
+   algo que llega de fuera de la pantalla en vez de como algo que se asienta. */
+@keyframes card-in {
+  from { opacity: 0; transform: translateY(var(--rise)); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Movimiento reducido: menos movimiento, no ninguno. Antes todo iba a
+   0,01 ms: los spinners se congelaban (la app parecía colgada) y se perdían
+   también los fundidos, que no marean a nadie. Ahora se quedan los fundidos
+   cortos y los cambios de color, y se van los desplazamientos, las escalas y
+   los bucles. Las distancias de las animaciones salen de --rise y
+   --pop-scale, así que basta con ponerlas a cero aquí. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --rise: 0px;
+    --rise-toast: 0px;
+    --rise-nav: 0px;
+    --pop-scale: 1;
+    --pop-scale-panel: 1;
+    --t-base: 150ms;
+    --t-slow: 150ms;
+  }
+  /* Bucles parados: el punto de grabación queda fijo y el esqueleto quieto. */
+  .rec-dot::after,
+  .cap__dot--rec::after,
+  .updpill__dot { animation: none; }
+  .rec-dot::after,
+  .cap__dot--rec::after { display: none; }
+  .skeleton::after { display: none; }
+  .skeleton { opacity: 0.7; }
+  /* El latido de progreso conserva el pulso de opacidad, sin la escala. */
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+  }
+  /* El spinner del botón se quita: queda el verbo («Comprobando…») o, si el
+     botón no lo tiene, su texto con puntos suspensivos. */
+  .btn[data-loading] .btn__spinner { display: none; }
+  .btn[data-loading="spin"] .btn__label::after { content: "…"; }
+  /* Plegar el rail: sin recorte ni ancho animados. */
+  .rail,
+  .rail-profile,
+  .rail-profile__emblem { transition: none; }
+}
+
+/* Transparencia reducida: el vidrio pasa a lámina opaca. Lleva también el
+   selector del tema claro, que define su propio --glass con más peso. */
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root[data-theme="light"] {
+    --glass: var(--panel);
+    --glass-blur: none;
+    --glass-filter: none;
+  }
+}

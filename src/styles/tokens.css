@@ -1,0 +1,353 @@
+:root {
+  /* =========================================================================
+     Sistema de diseño — piel "Marino y oro, suave" (2026-09-16)
+
+     Tercera piel. Se probó "Grafito y naranja" (lienzo con diez oscuros
+     medidos) y el usuario volvió al marino con el oro hextech, pero con la
+     escala SUAVE: gris azulado en vez de negro, hueso en vez de blanco. Ver
+     las memorias "rediseno-refero-2026-09" y "contraste-suave".
+
+     Lo que se toma de las referencias de Refero (Linear, Better Stack,
+     AuthKit, Auros, Dimension):
+       - Color racionado: un fondo casi neutro y UN color de acción. Todo lo
+         que no es un dato es gris.
+       - Bordes como filo de luz: un filo translúcido al 8 % (--hair) y una
+         luz de canto de 1 px arriba (--rim), nunca una línea opaca.
+       - Pesos medios: títulos a 500. La jerarquía la llevan el tamaño y el
+         color, no la negrita.
+       - Pocos radios: 12 tarjetas, 8 controles, 4 marcas, 999 chips.
+       - "Un degradado, un trabajo": aureola en el héroe de cada pantalla,
+         tinte de resultado en las filas, brillo de hallazgo, botón de acción.
+
+     Cuatro tintes, cada uno con un trabajo y solo uno:
+       oro     -> acción y marca. Rellena UNA acción por pantalla (--action).
+       jade    -> datos, victoria, foco, enlaces.
+       rojo    -> grabando, derrota, destructivo. Es la alarma: la más saturada.
+       violeta -> lo que ha encontrado el analizador.
+     Suavizado el mismo día: el negro casi puro con texto casi blanco (16:1)
+     deslumbraba y cansaba la vista (halación). Ahora el fondo es gris oscuro
+     (L 0,23) y el texto marfil: 10,6:1, y el claro es papel gris con tinta
+     gris, 11:1 en vez de 16. Los tintes siguen en AA sobre el panel.
+
+     Dos temas. El oscuro es el defecto (la app vive al lado de un vídeo y del
+     cliente de LoL, los dos oscuros). El claro se activa con
+     [data-theme="light"] en <html> y solo redefine estos tokens: ningún
+     componente sabe qué tema hay.
+
+     Rediseño «Post-partida» (2026-09-22). La paleta y el contraste NO se
+     tocan; cambia la voz:
+       - Fuera la mono como voz. Las etiquetas en mono, MAYÚSCULAS y con
+         tracking hacían de la app una herramienta de desarrollo y costaba
+         leerlas: a 10 px y con 0,14 em de espaciado, "ÚLTIMA PARTIDA" se
+         descifra, no se lee. Ahora todo habla en Instrument Sans, las
+         etiquetas en tipo oración (12,5 px, --faint) y las cifras con
+         tabular-nums para que sigan en columna.
+       - La mono queda para dos cosas que SÍ son de máquina: marcas de tiempo
+         del vídeo (.u-time, "01:43") y atajos de teclado (.u-kbd, "Ctrl K").
+       - Nada por debajo de 12 px (salvo el kbd, 11, que va en caja). Cuerpo
+         13–14, filas y títulos de tarjeta 14–16, h1 24/500, pesos ≤ 600.
+       - La identidad de LoL la pone el contenido (retratos, emblema de rango,
+         iconos de posición), no la tipografía.
+       - Barra de título de 44 px con buscador (Ctrl K) y el estado de captura
+         siempre visible; el rail acaba en la tarjeta de perfil con el rango.
+
+     Rediseño «Ritmo», fase 1 (2026-10-20). La piel no cambia; cambian el
+     contraste, la escala y la consistencia. Los valores salen de la página
+     Fundamentos del Figma (hSOlqgyKswyLO9jtn3yo8c) y de la auditoría de
+     docs/rediseno-2026-10:
+       - Texto principal a 10-11:1 sobre el fondo y el panel en los dos temas
+         (el oscuro llegaba a 12,7) y --faint en AA en todas partes.
+       - Campos a medio camino entre el fondo y el panel, no casi negros.
+       - Seis tamaños de texto y dos de cifra, sin medios puntos (--fs-*).
+       - Cuatro radios (4/8/12/999) y dos anchos máximos (1360/960).
+       - Movimiento con las duraciones de movimiento.md; con movimiento
+         reducido se quitan desplazamientos, escalas y bucles, no los fundidos.
+     ========================================================================= */
+
+  /* Superficies: escala de valor, croma casi nulo. La profundidad la marca el
+     escalón, no la sombra ni el color. Lo que flota (menú, popover, selector)
+     tiene su escalón propio, --overlay, un punto por encima de --raised. */
+  --ground: #111114;  /* fondo de ventana: casi negro neutro (piel A, 2026-10-29) */
+  --panel: #1b1b1f;  /* rail, barras, tarjetas, inspector */
+  --raised: #27272c;  /* elemento activo, hover, botón */
+  --overlay: #2a2a30;  /* menú, popover, selector: lo que flota encima */
+  --sunken: #0b0b0d;  /* campos y pistas: entre el fondo y el panel, no un agujero */
+  /* Escenario del vídeo: marino en los DOS temas. Es lo único oscuro del tema
+     claro, y es a propósito: un marco gris claro apaga el vídeo. */
+  --stage: #111114;
+  /* Vidrio: panel translúcido para las superficies estructurales (barra de
+     título, HUD del reproductor, toasts, Ctrl K). Con transparencia reducida
+     pasa a opaco (ver el bloque de movimiento reducido). */
+  --glass: color-mix(in srgb, var(--panel) 78%, transparent);
+  --glass-filter: blur(16px);   /* el desenfoque del vidrio: 16 px como mucho */
+  /* Velo bajo un diálogo o Ctrl K. */
+  --scrim: rgba(6, 6, 8, 0.62);
+
+  /* Filos. No hay bordes opacos: hay luz que pasa. */
+  --hair: rgba(198, 198, 203, 0.09);  /* filo de tarjeta y división */
+  --hair-strong: rgba(198, 198, 203, 0.17);  /* filo de control y chip activo */
+  --rim: rgba(255, 255, 255, 0.06);  /* luz de canto, 1px arriba */
+  --line: var(--hair-strong);
+  --line-soft: var(--hair);
+  --hairline: color-mix(in srgb, var(--brand) 32%, transparent);
+
+  /* Texto. Medido con herramientas/contrast.mjs. Si vuelve a deslumbrar, se
+     toca el texto y no el fondo (memoria «contraste-suave»). */
+  --text: #c6c6cb;  /* 11,1 sobre el fondo, 10,1 sobre el panel */
+  --muted: #a0a0a8;  /* 6,6 sobre el panel */
+  --faint: #94949c;  /* etiquetas y metadatos: 4,7 aun sobre --overlay */
+
+  /* Tintes */
+  --brand: #d1a856;  /* el oro de «Jugar»: acción y marca */
+  --signal: #ff5a6e;  /* rojo: grabando, derrota, el rival */
+  --flag: #a589f1;  /* violeta: hallazgo del analizador */
+  --cool: #5aa9f2;  /* azul: lo tuyo, victoria, datos, enlaces */
+  --cool-hover: #74b7f4;
+
+  /* Semánticos */
+  --win: var(--cool);
+  --loss: var(--signal);
+  /* "gold" es el nombre heredado del oro hextech; hoy apunta al color de
+     marca, sea el que sea. */
+  --gold: var(--brand);
+
+  /* Tintes suaves: fondo de chip, de aviso o de resaltado. En claro llevan
+     menos porcentaje: el mismo 16 % pesa el doble sobre papel. */
+  --brand-soft: color-mix(in srgb, var(--brand) 16%, transparent);
+  --cool-soft: color-mix(in srgb, var(--cool) 16%, transparent);
+  --loss-soft: color-mix(in srgb, var(--loss) 14%, transparent);
+  --flag-soft: color-mix(in srgb, var(--flag) 16%, transparent);
+  /* Tinta: el tinte cuando es TEXTO sobre su propio tono suave (chip,
+     contador, «+23 LP»). El tinte tal cual sobre su suave se quedaba en
+     4,1-4,5 en claro y en 4,3-4,4 sobre --raised en oscuro; con un 15 % de
+     --text (que oscurece en claro y aclara en oscuro) pasa de 4,5 en todas
+     las superficies de los dos temas. Mismo valor en claro, en oscuro y en
+     el ámbito .stage-dark, porque --text cambia con cada uno. */
+  --brand-ink: color-mix(in srgb, var(--brand) 85%, var(--text));
+  --cool-ink: color-mix(in srgb, var(--cool) 85%, var(--text));
+  --loss-ink: color-mix(in srgb, var(--loss) 85%, var(--text));
+  --flag-ink: color-mix(in srgb, var(--flag) 85%, var(--text));
+
+  /* Anillo de foco: jade, 2 px, visible en los dos temas (auditoría A5). */
+  --focus: var(--cool);
+
+  /* Relleno de acción: UNA por pantalla. Texto oscuro encima (contraste 7,9). */
+  --action: var(--brand);
+  --action-hover: #dcb86c;
+  --on-action: #1c160a;
+
+  /* Series ambientales (APM) sin tinte, para no competir con los eventos. */
+  --apm-fill: color-mix(in srgb, var(--muted) 8%, transparent);
+  --apm-line: color-mix(in srgb, var(--muted) 34%, transparent);
+
+  /* =========================================================================
+     Degradados. Cuatro, cada uno con un trabajo. Ninguno de fondo de página
+     ni en cada tarjeta.
+     ========================================================================= */
+  --canvas: var(--ground);
+  --surface-1: var(--panel);
+  --surface-2: var(--raised);
+  --rail: var(--panel);
+  --glass-base: color-mix(in srgb, var(--text) 6%, var(--panel));
+  --glass-base-2: color-mix(in srgb, var(--text) 11%, var(--panel));
+  --glass-line: var(--hair-strong);
+  --glass-line-soft: var(--hair);
+  --glass-blur: none;
+
+  /* 1. Aureola del héroe: una por pantalla, direccional (arriba a la derecha). */
+  --halo: radial-gradient(
+      60% 120% at 82% 20%,
+      color-mix(in srgb, var(--brand) 14%, transparent) 0%,
+      transparent 60%
+    ),
+    radial-gradient(
+      70% 140% at 100% 80%,
+      color-mix(in srgb, var(--cool) 8%, transparent) 0%,
+      transparent 55%
+    );
+
+  /* 2. Brillo de hallazgo: superficies que ENSEÑAN algo que descubrió el
+     analizador (errores, clips, punto ciego, evento destacado, cruces). */
+  --media-sheen: linear-gradient(
+    90deg,
+    var(--panel) 0%,
+    color-mix(in srgb, var(--flag) 9%, var(--panel)) 55%,
+    color-mix(in srgb, var(--flag) 22%, var(--panel)) 100%
+  );
+
+  /* 3. Tinte de resultado: filas de partida, de izquierda a derecha. Solo al
+     pasar por encima o con la fila seleccionada: en reposo, 26 filas tintadas
+     seguidas hacían persiana en claro (auditoría V4). En reposo el resultado
+     lo dicen una barra de --result-bar y la palabra «Victoria»/«Derrota». */
+  --result-bar: 3px;
+  --tint-win: linear-gradient(90deg, color-mix(in srgb, var(--win) 16%, transparent) 0%, color-mix(in srgb, var(--win) 4%, transparent) 28%, transparent 55%);
+  --tint-loss: linear-gradient(90deg, color-mix(in srgb, var(--loss) 14%, transparent) 0%, color-mix(in srgb, var(--loss) 3.5%, transparent) 28%, transparent 55%);
+
+  /* 4. El botón de acción: caída vertical y luz de canto (ver .btn--primary). */
+
+  /* Sombras: difusas y largas, para separar sin dibujar contorno. */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.22), 0 6px 16px -12px rgba(0, 0, 0, 0.6);
+  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.26), 0 18px 40px -22px rgba(0, 0, 0, 0.7);
+  --shadow-3: 0 28px 64px -24px rgba(0, 0, 0, 0.8);
+  --inset-sunken: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+
+  /* Alias heredados: los componentes aún usan estos nombres. */
+  --bg-app: var(--ground);
+  --bg-sidebar: var(--panel);
+  --bg-card: var(--panel);
+  --bg-elevated: var(--raised);
+  --bg-hover: var(--raised);
+  --border-subtle: var(--line-soft);
+  --border-strong: var(--line);
+  --border-focus: var(--focus);
+
+  --text-primary: var(--text);
+  --text-secondary: var(--muted);
+  --text-muted: var(--faint);
+
+  --accent-violet: var(--cool);          /* acento general de interacción */
+  --accent-violet-hover: var(--cool-hover);
+  --accent-violet-soft: var(--cool-soft);
+  --accent-gold: var(--gold);
+  --accent-blue: var(--cool);
+  --accent-teal: var(--cool);
+  --danger-soft: var(--loss-soft);
+
+  --color-victory: var(--win);
+  --color-defeat: var(--loss);
+  --color-kill: var(--win);
+  --color-death: var(--loss);
+  --color-assist: var(--win);
+  --color-objective: var(--gold);
+
+  --gradient-violet: linear-gradient(135deg, var(--cool), color-mix(in srgb, #000 22%, var(--cool)));
+
+  /* =========================================================================
+     Tipografía. La interfaz habla en sans (Figtree) y las cifras van
+     con tabular-nums. La mono (JetBrains Mono) solo marca tiempos de vídeo y
+     atajos de teclado: antes era la voz de toda la app —etiquetas en
+     mayúsculas incluidas— y se leía como una consola, no como un producto.
+     El display serif se retiró hace tiempo y sus ficheros ya no se descargan.
+
+     Las dos familias van empaquetadas en public/fonts, no son fuentes del
+     sistema: así la app se ve igual en una instalación limpia que aquí.
+     ========================================================================= */
+  --font-sans: 'Figtree Variable', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+
+  /* Escala tipográfica: seis tamaños de texto y dos de cifra, cada uno con su
+     interlínea (los estilos de texto de Figma, en .t-*). Sin medios puntos:
+     el censo dio diez tamaños a la vez en Hoy (12, 12,5, 13, 13,5…). */
+  --fs-12: 12px;        --lh-12: 16px;     /* etiqueta, chip, cabecera: el mínimo */
+  --fs-13: 13px;        --lh-13: 20px;     /* metadatos, celdas secundarias, ayudas */
+  --fs-14: 14px;        --lh-14: 22px;     /* cuerpo: la base de la app */
+  --fs-16: 16px;        --lh-16: 24px;     /* título de tarjeta, fila protagonista */
+  --fs-20: 20px;        --lh-20: 28px;     /* héroe y títulos de sección */
+  --fs-28: 28px;        --lh-28: 36px;     /* título de pantalla (h1), uno por pantalla */
+  --fs-metric: 22px;    --lh-metric: 28px; /* cifra KPI: KDA, CS, impacto */
+  --fs-hero: 40px;      --lh-hero: 44px;   /* cifra héroe: una por pantalla */
+  --fs-kbd: 11px;       /* la única excepción por debajo de 12: la tecla, en su caja */
+
+  /* Espaciado: rejilla de 4. Ritmos fijos: 12 dentro de una tarjeta, 20 de
+     padding de tarjeta y 32 entre secciones. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* Radios: cuatro y ninguno más (el censo contó trece). */
+  --radius-sm: 4px;      /* kbd y marcas */
+  --radius-md: 8px;      /* menús, avisos y filas; lo que se pulsa va en --radius-control */
+  --radius-lg: 14px;     /* tarjetas y paneles (A) */
+  --radius-full: 999px;  /* chips y píldoras */
+
+  --radius-control: var(--radius-full); /* A · todo lo que se pulsa es cápsula */
+  --radius-xl: var(--radius-lg); /* alias heredado (era 16) */
+
+  /* Anchos máximos: dos y nada más. A 1920 nada tenía tope y cada pantalla se
+     cortaba en un ancho distinto (Training a 820-1068, Ajustes a 770). */
+  --content-max: 1360px; /* paneles de datos: Hoy, Patrones, Coach */
+  --content-wide: 1560px; /* Biblioteca: lista y detalle tienen con qué llenarlo */
+  --form-max: 960px;     /* formularios: Ajustes, Training, asistente */
+
+  /* Altura de la barra de título personalizada. 44 y no 36: ahora lleva el
+     buscador y el estado de captura, no solo la marca. */
+  --titlebar-h: 48px;
+  /* Ancho del rail: desplegado, y plegado a solo iconos (con una partida
+     abierta en el reproductor, el vídeo se queda el sitio). */
+  --rail-w: 72px;
+  --rail-w-collapsed: 72px;
+  /* Canto inferior del kbd: la tecla "hundida" del teclado. */
+  --kbd-edge: rgba(0, 0, 0, 0.4);
+
+  /* =========================================================================
+     Movimiento (docs/rediseno-2026-10/movimiento.md). Ninguna curva con
+     rebote ni sobreimpulso, y nunca `transition: all`.
+     Regla: si el movimiento lo causa la mano del usuario (arrastrar el scrub,
+     mover el cursor de reproducción), latencia cero y sin transición. Si lo
+     causa el sistema, una de estas curvas. Lo que se hace cien veces al día
+     (navegar, filtrar, cambiar de pestaña) lleva un fundido corto o nada.
+     ========================================================================= */
+  --t-press: 100ms;       /* pulsar: scale(var(--pop-scale)) */
+  --t-hover: 120ms;       /* hover de color y fondo */
+  --t-quick: 160ms;       /* tooltip, popover, menú, selector: entrada */
+  --t-quick-exit: 100ms;  /* ...y su salida */
+  --t-base: 200ms;        /* indicador de pestaña o segmentado, acordeón, toast */
+  --t-slow: 260ms;        /* diálogo, panel lateral, plegar el rail */
+  --t-slow-exit: 160ms;
+  --t-nav: 120ms;         /* fundido al cambiar de sección (heredado) */
+  --t-stagger: 30ms;      /* escalonado, seis elementos como mucho */
+  /* 2026-11-19 (core/movimiento.ts): */
+  --t-nav-out: 90ms;      /* pantalla que se va (View Transition) */
+  --t-nav-in: 220ms;      /* pantalla que llega */
+  --t-share: 340ms;       /* elemento compartido que vuela (el retrato) */
+  --t-sheet: 320ms;       /* hoja que sube como un cajón */
+  --t-sheet-exit: 200ms;  /* ...y baja: la salida, más corta */
+  --t-indicator: 300ms;   /* indicador de raíl, segmentado y pestañas (muelle) */
+
+  --e-out: cubic-bezier(0.16, 1, 0.3, 1);   /* entrar: rápido y se posa */
+  --e-move: cubic-bezier(0.2, 0, 0, 1);     /* lo que ya existe va de A a B */
+  --e-color: ease;                          /* color, fondo, borde */
+  --e-inout: cubic-bezier(0.77, 0, 0.175, 1); /* lo que viaja por la pantalla (el retrato) */
+  --e-drawer: cubic-bezier(0.32, 0.72, 0, 1); /* hojas y paneles: la curva de los cajones de iOS */
+  /* Muelle sin rebote: 1 − (1 + kt)·e^(−kt), k ≈ 9,2, muestreado para linear(). */
+  --e-spring: linear(0, 0.114 6%, 0.321 12%, 0.516 19%, 0.671 25%, 0.783 31%, 0.86 38%, 0.911 44%,
+    0.944 50%, 0.966 56%, 0.979 62%, 0.987 69%, 0.992 75%, 0.995 81%, 0.997 88%, 0.998 94%, 1 100%);
+  --rise-nav: 10px;       /* lo que sube la pantalla que llega */
+
+  /* Distancias: el movimiento reducido las pone a cero. */
+  --rise: 4px;            /* asentarse: tarjetas, primera visita */
+  --rise-toast: 8px;
+  --pop-scale: 0.97;      /* popover, menú, pulsar */
+  --pop-scale-panel: 0.98; /* un panel grande que aparece (Ctrl K abierto con clic) */
+
+  /* Alias heredados: se borran cuando acabe la migración (fase 5). */
+  --t-instant: var(--t-hover);
+  --e-in: var(--e-out);   /* nunca ease-in: las salidas usan --e-out, más cortas */
+  --font-xs: var(--fs-12);
+  --font-sm: var(--fs-14);
+  --font-md: var(--fs-16);
+  --font-lg: var(--fs-20);
+  --font-xl: var(--fs-20);
+  --font-2xl: var(--fs-28);
+  --font-3xl: var(--fs-28);
+
+  color-scheme: dark;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  user-select: none;
+}

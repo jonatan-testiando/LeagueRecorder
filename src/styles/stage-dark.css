@@ -1,0 +1,148 @@
+/* =========================================================================
+   Ámbito oscuro del escenario. Lo que se pinta SOBRE el vídeo (HUD, avisos y
+   Mapa del reproductor, vistas previas de los momentos de Hoy, pósteres de
+   Clips) va en oscuro también en el tema claro: el escenario es marino en
+   los dos (--stage). Son los valores oscuros de la cabecera, redeclarados
+   porque un `data-theme` anidado no basta: los derivados (--win, --cool-soft,
+   --*-ink, los alias) se calculan en :root. Si cambia un token oscuro arriba,
+   hay que cambiarlo aquí también.
+   ========================================================================= */
+.stage-dark {
+  color-scheme: dark;
+  --ground: #111114;  /* fondo de ventana: casi negro neutro (piel A, 2026-10-29) */
+  --panel: #1b1b1f;  /* rail, barras, tarjetas, inspector */
+  --raised: #27272c;  /* elemento activo, hover, botón */
+  --overlay: #2a2a30;  /* menú, popover, selector: lo que flota encima */
+  --sunken: #0b0b0d;  /* campos y pistas: entre el fondo y el panel */
+  --glass: color-mix(in srgb, var(--panel) 78%, transparent);
+  --scrim: rgba(6, 6, 8, 0.62);
+  --hair: rgba(198, 198, 203, 0.09);  /* filo de tarjeta y división */
+  --hair-strong: rgba(198, 198, 203, 0.17);  /* filo de control y chip activo */
+  --rim: rgba(255, 255, 255, 0.06);  /* luz de canto, 1px arriba */
+  --line: var(--hair-strong);
+  --line-soft: var(--hair);
+  --text: #c6c6cb;  /* 11,1 sobre el fondo, 10,1 sobre el panel */
+  --muted: #a0a0a8;  /* 6,6 sobre el panel */
+  --faint: #94949c;  /* etiquetas y metadatos: 4,7 aun sobre --overlay */
+  --brand: #d1a856;  /* el oro de «Jugar»: acción y marca */
+  --signal: #ff5a6e;  /* rojo: grabando, derrota, el rival */
+  --flag: #a589f1;  /* violeta: hallazgo del analizador */
+  --cool: #5aa9f2;  /* azul: lo tuyo, victoria, datos, enlaces */
+  --cool-hover: #74b7f4;
+  --win: var(--cool);
+  --loss: var(--signal);
+  --gold: var(--brand);
+  --brand-soft: color-mix(in srgb, var(--brand) 16%, transparent);
+  --cool-soft: color-mix(in srgb, var(--cool) 16%, transparent);
+  --loss-soft: color-mix(in srgb, var(--loss) 14%, transparent);
+  --flag-soft: color-mix(in srgb, var(--flag) 16%, transparent);
+  --brand-ink: color-mix(in srgb, var(--brand) 85%, var(--text));
+  --cool-ink: color-mix(in srgb, var(--cool) 85%, var(--text));
+  --loss-ink: color-mix(in srgb, var(--loss) 85%, var(--text));
+  --flag-ink: color-mix(in srgb, var(--flag) 85%, var(--text));
+  --focus: var(--cool);
+  --apm-fill: color-mix(in srgb, var(--muted) 8%, transparent);
+  --apm-line: color-mix(in srgb, var(--muted) 34%, transparent);
+  --surface-1: var(--panel);
+  --surface-2: var(--raised);
+  --glass-line: var(--hair-strong);
+  --glass-line-soft: var(--hair);
+  --media-sheen: linear-gradient(
+    90deg,
+    var(--panel) 0%,
+    color-mix(in srgb, var(--flag) 9%, var(--panel)) 55%,
+    color-mix(in srgb, var(--flag) 22%, var(--panel)) 100%
+  );
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.22), 0 6px 16px -12px rgba(0, 0, 0, 0.6);
+  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.26), 0 18px 40px -22px rgba(0, 0, 0, 0.7);
+  --shadow-3: 0 28px 64px -24px rgba(0, 0, 0, 0.8);
+  --inset-sunken: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+  --kbd-edge: rgba(0, 0, 0, 0.4);
+  /* Alias heredados que aún usan el spinner, el estado vacío y el retrato. */
+  --bg-app: var(--ground);
+  --bg-card: var(--panel);
+  --bg-elevated: var(--raised);
+  --bg-hover: var(--raised);
+  --border-subtle: var(--line-soft);
+  --border-strong: var(--line);
+  --border-focus: var(--focus);
+  --text-primary: var(--text);
+  --text-secondary: var(--muted);
+  --text-muted: var(--faint);
+  --accent-violet: var(--cool);
+  --accent-violet-soft: var(--cool-soft);
+  --danger-soft: var(--loss-soft);
+  color: var(--text);
+}
+/* Transparencia reducida: el vidrio del escenario también pasa a opaco (el
+   de :root no llega aquí, este ámbito lo redefine). */
+@media (prefers-reduced-transparency: reduce) {
+  .stage-dark {
+    --glass: var(--panel);
+    --glass-filter: none;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* El lavado de color vive aquí y en ningún sitio más: es la única capa opaca
+   de la ventana, y todo lo que va encima (barra de título, rail, paneles) lo
+   filtra en vez de taparlo. Si cada panel repitiera el degradado, se verían las
+   costuras al cambiar de sección. */
+body {
+  margin: 0;
+  padding: 0;
+  /* Densidad de producto de datos: el censo dio 159 elementos heredando los
+     16px por defecto y casi nada entre 12 y 16. Base 14 llena ese escalón de
+     golpe; lo que declara su tamaño (títulos, métricas) no se mueve. */
+  font-size: var(--fs-14);
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--canvas);
+  background-attachment: fixed;
+}
+
+#root {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* Cuerpo bajo la barra de título: sidebar + contenido */
+.app-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Hueco de la lista de reproducción, flotando abajo sobre el reproductor. El
+   contenedor no recibe clics (vacío no debe tapar el vídeo); lo que pinte
+   dentro, sí. */
+.playlist-dock {
+  /* Arriba, sobre el vídeo y bajo la cabecera de la partida: abajo tapaba la
+     línea de tiempo y la fila de controles del reproductor. */
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 64px;
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px;
+  pointer-events: none;
+}
+.playlist-dock > * { pointer-events: auto; }
+
+/* Los títulos van en sans con peso, no en serif display: en una herramienta que
+   se opera y se escanea, el serif compite con los datos en vez de ordenarlos. */
+h1 {
+  font-family: var(--font-sans);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}

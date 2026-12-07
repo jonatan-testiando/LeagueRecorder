@@ -1,0 +1,31 @@
+/* =========================================================================
+   Separador de dia en la biblioteca.
+
+   Diecinueve filas seguidas del mismo campeon y la misma cola se leen como un
+   muro. Agrupar por dia da puntos de referencia: dejas de recorrer una lista
+   plana y pasas a recorrer bloques.
+   ========================================================================= */
+.day-sep {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-4) var(--space-2);
+}
+.day-sep__label {
+  font-family: var(--font-sans);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.day-sep__rule {
+  flex: 1;
+  height: 1px;
+  background: var(--line-soft);
+}
+.day-sep__count {
+  font-family: var(--font-sans);
+  font-size: var(--fs-12);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}

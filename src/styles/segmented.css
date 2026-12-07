@@ -1,0 +1,101 @@
+/* --- Segmentado (Segmented.tsx) ------------------------------------------
+   Carril hundido en píldora y una lámina flotante que se desliza a la opción
+   elegida. La lámina la coloca useIndicator con --ind-x/--ind-w; sin medida
+   (panel oculto) la pinta la propia opción. */
+.seg {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  /* Mide lo que sus opciones: en una columna flex no se estira a lo ancho. */
+  width: max-content;
+  max-width: 100%;
+  padding: 2px;
+  border-radius: var(--radius-full);
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 1px var(--hair);
+}
+.seg__thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  width: var(--ind-w, 0);
+  transform: translateX(var(--ind-x, 0));
+  border-radius: var(--radius-full);
+  background: var(--overlay);
+  box-shadow: inset 0 1px 0 var(--rim), inset 0 0 0 1px var(--hair);
+  opacity: 0;
+  pointer-events: none;
+}
+.seg[data-measured] .seg__thumb { opacity: 1; }
+/* La opción elegida: una copia de las opciones con el aspecto activo (lámina
+   y texto claro), recortada con clip-path a la opción. Al cambiar, el recorte
+   viaja con un muelle y el color del texto cambia EXACTAMENTE a la vez que el
+   fondo, cosa que animando colores por separado no se consigue. */
+.seg__over {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  pointer-events: none;
+  opacity: 0;
+  clip-path: inset(2px calc(100% - var(--ind-x, 0px) - var(--ind-w, 0px)) 2px var(--ind-x, 0px) round 999px);
+}
+.seg__over::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: var(--radius-full);
+  background: var(--overlay);
+  box-shadow: inset 0 1px 0 var(--rim), inset 0 0 0 1px var(--hair);
+}
+.seg__over .seg__opt { position: relative; color: var(--text); background: transparent; }
+.seg[data-measured] .seg__over { opacity: 1; }
+.seg[data-ready] .seg__over { transition: clip-path var(--t-indicator) var(--e-spring); }
+.seg__opt {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: var(--lh-13);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--t-hover) var(--e-color);
+}
+.seg__opt[aria-pressed="true"] { color: var(--text); }
+.seg:not([data-measured]) .seg__opt[aria-pressed="true"] {
+  background: var(--overlay);
+  box-shadow: inset 0 1px 0 var(--rim), inset 0 0 0 1px var(--hair);
+}
+.seg__opt:not(:disabled):active { transform: none; }
+.seg__opt:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.seg__n {
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.seg__n--gold { color: var(--brand-ink); }
+/* 24 px: el objetivo de clic mínimo (auditoría A6). */
+.seg--sm .seg__opt {
+  height: 24px;
+  gap: 4px;
+  padding: 0 10px;
+  font-size: var(--fs-12);
+  line-height: var(--lh-12);
+}

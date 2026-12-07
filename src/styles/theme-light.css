@@ -1,0 +1,41 @@
+/* =========================================================================
+   Tema claro. Solo tokens: los componentes no se enteran. Los tintes bajan
+   a L 0,52-0,56 para leerse como texto sobre papel (todos ≥ 4,5); el relleno
+   de acción se queda en oro pleno con texto oscuro, que contrasta 7,9.
+   Es el tema que usa el usuario: cualquier cambio se mira primero aquí.
+   ========================================================================= */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ground: #e4e4e7;  /* papel gris neutro (A) */
+  --panel: #ececef;
+  --raised: #f2f2f4;
+  --overlay: #f2f2f4;
+  --sunken: #dcdce0;
+  --glass: color-mix(in srgb, var(--panel) 80%, transparent);
+  --scrim: rgba(40, 40, 48, 0.35);
+  --hair: rgba(20, 20, 26, 0.10);
+  --hair-strong: rgba(20, 20, 26, 0.18);
+  --rim: rgba(255, 255, 255, 0.85);
+  --text: #34343a;  /* 10,5 sobre el panel, 9,8 sobre el fondo */
+  --muted: #4a4a52;  /* 7,4 sobre el panel */
+  --faint: #5c5c64;  /* 5,2 sobre el fondo */
+  --brand: #7f5d08;  /* oro como texto sobre papel: 5,1 */
+  --signal: #b4233b;  /* 5,5 sobre el panel */
+  --flag: #6c4ab3;
+  --cool: #1d5fa6;  /* azul sobre papel: 5,5 */
+  --cool-hover: color-mix(in srgb, #1d5fa6 80%, black);
+  --brand-soft: color-mix(in srgb, var(--brand) 12%, transparent);
+  --cool-soft: color-mix(in srgb, var(--cool) 11%, transparent);
+  --loss-soft: color-mix(in srgb, var(--loss) 10%, transparent);
+  --flag-soft: color-mix(in srgb, var(--flag) 11%, transparent);
+  --action: #d1a856;
+  --action-hover: #dcb86c;
+  --on-action: #1c160a;  /* 8,1 sobre el oro */
+  --shadow-1: 0 1px 2px rgba(16, 20, 30, 0.06), 0 6px 16px -12px rgba(16, 20, 30, 0.25);
+  --shadow-2: 0 2px 6px rgba(16, 20, 30, 0.08), 0 18px 40px -22px rgba(16, 20, 30, 0.3);
+  --shadow-3: 0 28px 64px -24px rgba(16, 20, 30, 0.35);
+  --inset-sunken: inset 0 1px 2px rgba(16, 20, 30, 0.12);
+  --kbd-edge: rgba(23, 27, 38, 0.2);
+  --halo: radial-gradient(60% 120% at 82% 20%, color-mix(in srgb, var(--brand) 10%, transparent) 0%, transparent 60%),
+    radial-gradient(70% 140% at 100% 80%, color-mix(in srgb, var(--cool) 6%, transparent) 0%, transparent 55%);
+}

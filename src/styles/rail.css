@@ -1,0 +1,223 @@
+/* =========================================================================
+   Navegación lateral (rail)
+
+   Tres grupos en tipo oración, ítems de 14 px con iconos de 18, y al pie la
+   tarjeta de perfil con el rango (lo primero que un jugador reconoce como
+   suyo). Con una partida abierta en el reproductor se pliega a 64 px de solo
+   iconos: el vídeo necesita el ancho y la navegación sigue a un clic.
+
+   El icono queda en la MISMA x en los dos anchos (12 de margen del rail + 11
+   del ítem = 23, que es (64 − 18) / 2): al plegarse, los iconos no se mueven,
+   solo desaparecen las etiquetas.
+   ========================================================================= */
+.rail {
+  width: var(--rail-w);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 12px 12px;
+  background: var(--rail);
+  box-shadow: inset -1px 0 0 var(--glass-line-soft);
+  overflow: hidden;
+  /* Plegar: el recorte se cierra en 260 ms y el ancho salta al final, así el
+     vídeo de al lado se recoloca una vez y no en cada fotograma (animar width
+     era un reflujo por fotograma). Desplegar: el ancho salta al principio y el
+     recorte se abre. Cada estado lleva su transición. */
+  clip-path: inset(0 0 0 0);
+  transition: clip-path var(--t-slow) var(--e-move), width 0s;
+}
+.rail--collapsed {
+  width: var(--rail-w-collapsed);
+  clip-path: inset(0 calc(100% - var(--rail-w-collapsed)) 0 0);
+  transition: clip-path var(--t-slow) var(--e-move), width 0s linear var(--t-slow);
+}
+.rail__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-height: 0;
+}
+.nav-btn {
+  position: relative;
+  width: 100%;
+  height: 38px;
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-md);
+  padding: 0 11px;
+  text-align: left;
+  font-family: var(--font-sans);
+  font-size: var(--fs-14);
+  font-weight: 400;
+  line-height: 1.2;
+  color: var(--muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-shadow: none;
+  white-space: nowrap;
+  transition: background-color var(--t-instant) var(--e-move), color var(--t-instant) var(--e-move);
+}
+.nav-btn svg { color: var(--faint); flex: none; }
+.nav-btn:hover {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  color: var(--text);
+}
+.nav-btn:not(:disabled):active { transform: none; }
+/* La sección activa es superficie levantada con luz de canto; el oro entra
+   solo en el icono. Nada de negrita: el peso no es jerarquía. */
+.nav-btn--active {
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: inset 0 1px 0 var(--rim);
+}
+.nav-btn--active svg { color: var(--brand); }
+.nav-btn__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: opacity var(--t-quick) var(--e-move);
+}
+/* Partidas por revisar, junto a «Biblioteca»: oro suave, como un aviso que
+   no grita. */
+.nav-btn__count {
+  font-size: var(--fs-12);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--brand-ink);
+  background: var(--brand-soft);
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  transition: opacity var(--t-quick) var(--e-move);
+}
+/* «Selección de campeón» mientras dura: un punto de jade, quieto. Va a la
+   derecha como el contador y, plegado el rail, a la esquina del icono. */
+.nav-btn__live {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--cool);
+}
+.rail--collapsed .nav-btn__live {
+  position: absolute;
+  top: 7px;
+  left: 26px;
+  margin: 0;
+  box-shadow: 0 0 0 2px var(--rail);
+}
+/* Grupo del rail: tipo oración, 12 px, --faint. */
+.nav-grp {
+  font-family: var(--font-sans);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--faint);
+  padding: 18px 11px 6px;
+  white-space: nowrap;
+  position: relative;
+  transition: color var(--t-quick) var(--e-move);
+}
+.nav-grp:first-child { padding-top: 4px; }
+
+/* Plegado: fuera las etiquetas (se funden, no saltan), el contador se queda
+   como un punto de oro en la esquina del icono y el nombre del grupo como
+   un filo. */
+.rail--collapsed .nav-btn__label { opacity: 0; }
+.rail--collapsed .nav-btn__count {
+  position: absolute;
+  top: 7px;
+  left: 26px;
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  font-size: 0;
+  background: var(--brand);
+  box-shadow: 0 0 0 2px var(--rail);
+}
+.rail--collapsed .nav-grp { color: transparent; }
+.rail--collapsed .nav-grp::after {
+  content: "";
+  position: absolute;
+  left: 11px;
+  right: 11px;
+  bottom: 12px;
+  height: 1px;
+  background: var(--hair);
+}
+.rail--collapsed .nav-grp:first-child::after { display: none; }
+
+/* --- tarjeta de perfil ---------------------------------------------------- */
+.rail-profile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--text) 2%, var(--panel));
+  box-shadow: inset 0 0 0 1px var(--hair), inset 0 1px 0 var(--rim);
+  min-width: 0;
+  flex-shrink: 0;
+  white-space: nowrap;
+  transition: padding var(--t-base) var(--e-move), background-color var(--t-base) var(--e-move),
+    box-shadow var(--t-base) var(--e-move);
+}
+.rail-profile__emblem {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  object-fit: contain;
+  transition: width var(--t-base) var(--e-move), height var(--t-base) var(--e-move);
+}
+.rail-profile__emblem--none {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--faint);
+}
+.rail-profile__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  transition: opacity var(--t-quick) var(--e-move);
+}
+.rail-profile__rank {
+  font-size: var(--fs-14);
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rail-profile__meta {
+  font-size: var(--fs-12);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rail--collapsed .rail-profile {
+  padding: 4px;
+  background: transparent;
+  box-shadow: none;
+}
+.rail--collapsed .rail-profile__emblem { width: 32px; height: 32px; }
+.rail--collapsed .rail-profile__text { opacity: 0; }
+.rail-version {
+  font-size: var(--fs-12);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  margin-top: 8px;
+  white-space: nowrap;
+  transition: opacity var(--t-quick) var(--e-move);
+}
+.rail--collapsed .rail-version,
+.rail--collapsed .updpill { opacity: 0; pointer-events: none; }

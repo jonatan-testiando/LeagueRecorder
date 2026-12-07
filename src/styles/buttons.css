@@ -1,0 +1,75 @@
+/* =========================================================================
+   Botones reutilizables
+   ========================================================================= */
+/* Relleno con texto oscuro: sobre un tinte claro el blanco contrasta mal y el
+   fondo de la ventana contrasta de sobra. */
+.btn-primary {
+  background: linear-gradient(
+    152deg,
+    color-mix(in srgb, #fff 8%, var(--action)) 0%,
+    var(--action) 55%,
+    color-mix(in srgb, var(--ground) 30%, var(--action)) 100%
+  );
+  color: var(--on-action);
+  border: none;
+  border-radius: var(--radius-control);
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-shadow: var(--shadow-1);
+  transition: background-color var(--t-instant) var(--e-move),
+    box-shadow var(--t-instant) var(--e-move),
+    transform var(--t-instant) var(--e-move);
+}
+.btn-primary:hover:not(:disabled) {
+  background: linear-gradient(
+    152deg,
+    color-mix(in srgb, #fff 12%, var(--action-hover)) 0%,
+    var(--action-hover) 60%,
+    var(--action) 100%
+  );
+  box-shadow: 0 6px 20px -10px color-mix(in srgb, var(--action) 55%, transparent);
+}
+.btn-ghost {
+  background: var(--surface-1);
+  border: 1px solid var(--glass-line);
+  color: var(--text-primary);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  font-weight: 500;
+  box-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  transition: background-color var(--t-instant) var(--e-move), border-color var(--t-instant) var(--e-move),
+    color var(--t-instant) var(--e-move);
+}
+.btn-ghost:hover {
+  background: var(--surface-2);
+  border-color: var(--border-focus);
+}
+
+/* Botón "icono" (papelera, cerrar, etc.) */
+.icon-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: var(--space-2);
+  border-radius: var(--radius-control);
+  box-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--t-instant) var(--e-move), color var(--t-instant) var(--e-move);
+}
+.icon-btn:hover {
+  background: var(--surface-2);
+  color: var(--text-primary);
+}
+.icon-btn--danger:hover {
+  background: var(--danger-soft);
+  color: var(--color-defeat);
+}

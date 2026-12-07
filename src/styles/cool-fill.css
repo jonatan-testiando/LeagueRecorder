@@ -1,0 +1,12 @@
+/* =========================================================================
+   Turquesa atenuado para superficies grandes.
+
+   Visto en la app: el turquesa pleno funciona como marca de 2px y grita como
+   relleno de 300px. La regla del oro ("estructura, nunca relleno") le falta al
+   turquesa, y sin ella la barra de almacenamiento era lo mas brillante de la
+   pantalla para decir un dato que no es urgente.
+   ========================================================================= */
+:root {
+  --cool-fill: color-mix(in srgb, var(--cool) 55%, var(--panel));
+  /* --cool-soft vive arriba, con los demás tintes suaves. */
+}

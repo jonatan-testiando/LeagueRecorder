@@ -1,0 +1,147 @@
+/* =========================================================================
+   Utilidades tipográficas
+
+   .u-label   etiqueta de columna o de campo: tipo oración, sans, --faint
+   .u-metric  una cifra que se compara con otras en columna (sans tabular)
+   .u-meta    metadato secundario: fecha, cola, duración
+   .u-time    marca de tiempo del vídeo ("01:43"): mono tabular
+   .u-kbd     atajo de teclado ("Ctrl K", "F8"): mono pequeña en su tecla
+
+   Antes .u-label era mono, 10 px, MAYÚSCULAS y 0,14 em de tracking, y .u-meta
+   mono a 11 px: la app entera hablaba como un volcado de consola. Ver la
+   cabecera del sistema de diseño («Post-partida»).
+   ========================================================================= */
+.u-label {
+  font-family: var(--font-sans);
+  font-weight: 500;
+  font-size: var(--fs-12);
+  line-height: var(--lh-12);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--faint);
+}
+
+.u-metric {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.u-meta {
+  font-family: var(--font-sans);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+}
+/* El tiempo del vídeo es lo único que se lee como código de máquina: se
+   compara dígito a dígito con el reloj del reproductor. */
+.u-time {
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+/* La tecla: un escalón más claro que lo de alrededor y un canto oscuro
+   abajo, como una tecla de verdad. Es la única mono por debajo de 12 px, y
+   va dentro de su caja. */
+.u-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-kbd);
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  box-shadow: inset 0 -1px 0 var(--kbd-edge);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* =========================================================================
+   Estilos de texto (Figma, página Fundamentos), uno por clase. Solo ponen la
+   letra: el color lo decide quien los usa. Las pantallas los adoptan en la
+   fase 3; mientras, conviven con los .u-* de arriba.
+
+   .t-page          28/36  título de pantalla (h1), uno por pantalla
+   .t-section       20/28  héroe y títulos de sección
+   .t-card          16/24  título de tarjeta, fila protagonista
+   .t-body          14/22  cuerpo: la base de la app
+   .t-body-strong   14/22  botones, nombres en filas, énfasis
+   .t-small         13/20  metadatos, celdas secundarias, ayudas
+   .t-small-strong  13/20  botones pequeños, chips de filtro con texto
+   .t-label         12/16  etiquetas, chips, cabeceras de tabla: el mínimo
+   .t-metric        22/28  cifra KPI (tabular)
+   .t-hero          40/44  cifra héroe, una por pantalla (tabular)
+   .t-time          12/16  marca de tiempo del vídeo, en mono
+   ========================================================================= */
+.t-page,
+.t-section,
+.t-card,
+.t-body,
+.t-body-strong,
+.t-small,
+.t-small-strong,
+.t-label,
+.t-metric,
+.t-hero {
+  font-family: var(--font-sans);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.t-page { font-size: var(--fs-28); line-height: var(--lh-28); letter-spacing: -0.02em; font-weight: 800; } /* A: la grotesca negra de riotgames.com */
+.t-section { font-size: var(--fs-20); line-height: var(--lh-20); letter-spacing: -0.015em; font-weight: 750; }
+.t-card { font-size: var(--fs-16); line-height: var(--lh-16); font-weight: 700; }
+.t-body,
+.t-body-strong { font-size: var(--fs-14); line-height: var(--lh-14); }
+.t-small,
+.t-small-strong { font-size: var(--fs-13); line-height: var(--lh-13); }
+.t-body,
+.t-small { font-weight: 400; }
+.t-label { font-size: var(--fs-12); line-height: var(--lh-12); letter-spacing: 0.0025em; }
+.t-metric,
+.t-hero { font-variant-numeric: tabular-nums; }
+.t-metric { font-size: var(--fs-metric); line-height: var(--lh-metric); letter-spacing: -0.0025em; }
+.t-hero { font-size: var(--fs-hero); line-height: var(--lh-hero); letter-spacing: -0.01em; }
+.t-time {
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  line-height: var(--lh-12);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+/* El peso lleva la jerarquía. El censo dio 175 elementos a peso 400 y diez
+   repartidos entre el resto: toda la jerarquía la cargaba el color, que es lo
+   que dejaba la interfaz hablando a un solo volumen. */
+h2, h3, h4 {
+  letter-spacing: -0.01em;
+  font-weight: 500;
+}
+
+/* Transiciones suaves globales */
+button, a, input {
+  transition: background-color var(--t-instant) var(--e-move),
+    border-color var(--t-instant) var(--e-move),
+    color var(--t-instant) var(--e-move),
+    box-shadow var(--t-instant) var(--e-move),
+    transform var(--t-instant) var(--e-move);
+}
+
+button:not(:disabled):active {
+  transform: translateY(1px);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed !important;
+}

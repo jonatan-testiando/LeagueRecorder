@@ -19,8 +19,12 @@ import re
 RAIZ = "src"
 
 # --- 1. Las claves del diccionario -------------------------------------------
-dic = io.open("src/core/i18n.ts", encoding="utf-8").read()
-claves = set(re.findall(r'^\s{2}"((?:[^"\\]|\\.)*)":', dic, re.M))
+# El diccionario vive repartido en src/core/i18n/es/*.ts (una parte por pantalla).
+DIC = "src/core/i18n/es"
+claves = set()
+for f in sorted(os.listdir(DIC)):
+    dic = io.open(os.path.join(DIC, f), encoding="utf-8").read()
+    claves |= set(re.findall(r'^\s{2}"((?:[^"\\]|\\.)*)":', dic, re.M))
 
 usadas = {}
 # --- 2. Texto suelto dentro del JSX ------------------------------------------

@@ -1284,6 +1284,11 @@ pub(crate) fn leer_video(
     // Que ffmpeg haya terminado bien es lo que separa "el vídeo se acabó" de
     // "el vídeo se rompió". Si falla, lo hecho se queda en el parcial y la
     // próxima pasada lo retoma.
+    //
+    // Antes de esperar a ffmpeg se olvida su PID: en cuanto termine, Windows
+    // puede dárselo a otro proceso, y una cancelación tardía lo mataría con
+    // `taskkill`. La marca de cancelado basta para parar lo que quede.
+    lanzado(0);
     let estado = lector.terminar().map_err(|e| FalloLectura::Leer(format!("esperando a ffmpeg: {e}")))?;
     if !estado.success() {
         volcar(&parcial, &cab.json(&salida)).map_err(FalloLectura::Leer)?;
@@ -1727,6 +1732,11 @@ pub fn spawn_processing(app: &tauri::AppHandle, match_id: &str) -> Result<(), St
     let app = app.clone();
     std::thread::spawn(move || {
         use tauri::Emitter;
+        // Si algo dentro entra en pánico, la partida no puede quedarse "en
+        // curso" para siempre: el lote esperaría sin fin y la barra se
+        // quedaría congelada. Se quita y se avisa del fallo (-1).
+        let (id_guardia, app_guardia) = (id.clone(), app.clone());
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
 
         log::info!("minimapa: procesando el vídeo de {id}");
         // El script también leía el timeline (y moría si no se entendía).
@@ -1817,6 +1827,14 @@ pub fn spawn_processing(app: &tauri::AppHandle, match_id: &str) -> Result<(), St
             "minimap_progress",
             (id.clone(), if ok { 100.0 } else { -1.0 }),
         );
+        }));
+        if r.is_err() {
+            log::error!("minimapa: pánico procesando {id_guardia}");
+            if let Ok(mut c) = en_curso().lock() {
+                c.remove(&id_guardia);
+            }
+            let _ = app_guardia.emit("minimap_progress", (id_guardia, -1.0));
+        }
     });
     Ok(())
 }

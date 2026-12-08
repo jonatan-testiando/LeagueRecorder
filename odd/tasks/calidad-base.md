@@ -49,3 +49,4 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - L10: T5c first pass reproduced OpenBLAS/AVX2 arithmetic and a hand-written PNG+inflate decoder to get bit parity (+1300 lines in cv.rs). Parent judged it unmaintainable and CPU-specific; spec S8 amended (tolerance parity, `png` crate from the existing lock).
 - L11 (user): ONNX: "ort con onnxruntime.dll empaquetada".
 - L12: T5d verify: no blockers; parent confirmed the pinned SHA256 against the real GitHub download (fetch-onnxruntime.ps1 -Force: SHA256 OK). Native review due, blocked by reviewer config.
+- L13: T5e verify: no blockers; advisories A1 (stale ffmpeg PID could be taskkilled after exit) and A2 (panic leaves match stuck in en_curso) fixed inline by the parent; cargo test 448 passed. Native review due, blocked by reviewer config.

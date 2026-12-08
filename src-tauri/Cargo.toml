@@ -50,6 +50,9 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 rustls = "0.21"
 rustls-pemfile = "1"
 rusqlite = { version = "0.43", features = ["bundled"] }
+# Iconos de los rivales en hud.rs (cv::leer_png). Ya venía en el árbol por Tauri:
+# no descarga nada nuevo.
+png = "0.17"
 
 # Solo para pruebas: el corpus de partidas se guarda comprimido y los ajustes
 # (percentiles por rol, pesos de objetivos) se recalculan desde ahi. No viaja en

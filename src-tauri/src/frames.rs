@@ -164,6 +164,12 @@ impl Lector {
         self.tam
     }
 
+    /// El PID de ffmpeg, para poder pararlo desde otro hilo (`taskkill`): al
+    /// morir, [`Lector::siguiente`] deja de dar fotogramas.
+    pub fn id(&self) -> Option<u32> {
+        self.hijo.as_ref().map(|h| h.id())
+    }
+
     /// El siguiente fotograma entero en `buf`. `false` cuando se acaba: lo
     /// que quede a medias al final no es un fotograma.
     pub fn siguiente(&mut self, buf: &mut Vec<u8>) -> io::Result<bool> {

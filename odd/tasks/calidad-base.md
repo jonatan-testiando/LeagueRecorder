@@ -26,7 +26,7 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - T4c [S6] worker — split index.css (17 built CSS files byte-identical). commit: 4a5b0ce
 - T5a [S7] worker — pilot: oleadas.py → Rust; JSON byte-identical to Python on 2 synthetic videos, HSV identical to OpenCV on all 16.7M colors, cargo test 406 passed. commit: feat(oleadas)
 - T5b [S8] worker — barras.py → Rust; shared OpenCV-exact helpers moved to src-tauri/src/cv.rs; JSON byte-identical on 4 videos; cargo test 415 passed. Release speed: Rust 12.5 s vs Python 9.7 s on 130 frames 1440p (slower). commit: feat(barras)
-- T5p [S8] worker — make cv.rs/barras/oleadas at least as fast as Python, parity kept. commit: pending
+- T5p [S8] worker — speed: barras 1.7 s vs Python 9.6 s (testsrc2) and 5.0 vs 24.2 s (realistic ffv1), oleadas 4.2 vs 5.1 s; JSON cmp-identical; adds threads (reader thread + scoped threads), Risk: item 4. commit: perf(cv)
 - T5c [S8] worker — hud_vida.py → Rust. commit: pending
 - T5 [S8] later — remaining scripts: barras, hud_vida, minimap_positions (ort), camera_snaps, yolo_backend, analyzer. Explorer estimate 4-7 weeks total; Python can only leave the installer once all are ported.
 - T6 [S3] later — trim features / real-match regression corpus.

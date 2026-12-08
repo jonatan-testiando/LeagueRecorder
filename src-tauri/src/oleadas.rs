@@ -33,7 +33,9 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 use crate::cv::Componente;
-use crate::cv::{bgr_a_hsv, componentes, en_rango, Hsv};
+#[cfg(test)]
+use crate::cv::{bgr_a_hsv, en_rango};
+use crate::cv::{clasificar, componentes, Hsv};
 use crate::gank::Lane;
 use crate::riot_api::{MatchDto, TimelineDto};
 
@@ -503,13 +505,9 @@ fn puntos(m: &[bool], w: usize, h: usize, d: f64) -> Vec<(f64, f64)> {
 
 /// Los súbditos aliados (azules) y rivales (rojos) de un recorte BGR `w × h`.
 fn detectar(fr: &[u8], w: usize, h: usize, d: f64) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
-    let mut azul = vec![false; w * h];
-    let mut rojo = vec![false; w * h];
-    for (i, px) in fr.chunks_exact(3).take(w * h).enumerate() {
-        let hsv = bgr_a_hsv(px[0], px[1], px[2]);
-        azul[i] = en_rango(hsv, AZUL);
-        rojo[i] = en_rango(hsv, ROJO_1) || en_rango(hsv, ROJO_2);
-    }
+    let clases = clasificar(&fr[..w * h * 3], &[AZUL, ROJO_1, ROJO_2]);
+    let azul: Vec<bool> = clases.iter().map(|c| c & 1 != 0).collect();
+    let rojo: Vec<bool> = clases.iter().map(|c| c & 0b110 != 0).collect();
     (puntos(&azul, w, h, d), puntos(&rojo, w, h, d))
 }
 

@@ -12,6 +12,7 @@
 
 use std::io::{self, BufRead, BufReader, Read};
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{channel, sync_channel, Receiver, Sender};
 use std::thread::JoinHandle;
 
 /// Orden de los tres bytes de cada píxel.
@@ -67,11 +68,35 @@ pub fn argumentos(p: &Peticion) -> Vec<String> {
 }
 
 /// Un ffmpeg en marcha que va dejando fotogramas.
+///
+/// Su salida la lee otro hilo, un fotograma por delante: mientras quien llama
+/// procesa uno, ffmpeg ya está descodificando el siguiente en vez de esperar
+/// con la tubería llena.
 pub struct Lector {
     hijo: Option<Child>,
-    salida: Option<ChildStdout>,
+    /// Los fotogramas leídos, o el error que cortó la lectura. Cerrado al
+    /// acabarse la salida.
+    fotogramas: Option<Receiver<io::Result<Vec<u8>>>>,
+    /// Los búferes ya usados vuelven al hilo lector, para no pedir memoria
+    /// nueva en cada fotograma.
+    usados: Option<Sender<Vec<u8>>>,
+    lectura: Option<JoinHandle<()>>,
     errores: Option<JoinHandle<()>>,
     tam: usize,
+}
+
+/// Un fotograma entero de `salida` en `buf`. `false` si se acaba antes.
+fn leer_entero(salida: &mut ChildStdout, buf: &mut [u8]) -> io::Result<bool> {
+    let mut n = 0;
+    while n < buf.len() {
+        match salida.read(&mut buf[n..]) {
+            Ok(0) => return Ok(false),
+            Ok(k) => n += k,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(true)
 }
 
 impl Lector {
@@ -91,7 +116,27 @@ impl Lector {
         cmd.args(argumentos(p)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         crate::proc::hide_console(&mut cmd);
         let mut hijo = cmd.spawn()?;
-        let salida = hijo.stdout.take();
+        // Uno en el canal y otro a medio leer: más adelanto no acelera nada
+        // y gasta un fotograma de memoria cada uno.
+        let (dar, fotogramas) = sync_channel::<io::Result<Vec<u8>>>(1);
+        let (usados, recoger) = channel::<Vec<u8>>();
+        let lectura = hijo.stdout.take().map(|mut salida| {
+            std::thread::spawn(move || loop {
+                let mut buf = recoger.try_recv().unwrap_or_default();
+                buf.resize(tam, 0);
+                let r = match leer_entero(&mut salida, &mut buf) {
+                    Ok(true) => Ok(buf),
+                    Ok(false) => break,
+                    Err(e) => Err(e),
+                };
+                let fin = r.is_err();
+                // Sin nadie al otro lado (`terminar`), se deja de leer: al
+                // soltar la tubería, ffmpeg termina.
+                if dar.send(r).is_err() || fin {
+                    break;
+                }
+            })
+        });
         let errores = hijo.stderr.take().map(|err| {
             std::thread::spawn(move || {
                 let mut r = BufReader::new(err);
@@ -110,7 +155,7 @@ impl Lector {
                 }
             })
         });
-        Ok(Lector { hijo: Some(hijo), salida, errores, tam })
+        Ok(Lector { hijo: Some(hijo), fotogramas: Some(fotogramas), usados: Some(usados), lectura, errores, tam })
     }
 
     /// Bytes de un fotograma.
@@ -122,27 +167,32 @@ impl Lector {
     /// El siguiente fotograma entero en `buf`. `false` cuando se acaba: lo
     /// que quede a medias al final no es un fotograma.
     pub fn siguiente(&mut self, buf: &mut Vec<u8>) -> io::Result<bool> {
-        let Some(salida) = self.salida.as_mut() else { return Ok(false) };
-        buf.resize(self.tam, 0);
-        let mut n = 0;
-        while n < self.tam {
-            match salida.read(&mut buf[n..]) {
-                Ok(0) => return Ok(false),
-                Ok(k) => n += k,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
+        let Some(fotogramas) = self.fotogramas.as_ref() else { return Ok(false) };
+        match fotogramas.recv() {
+            Ok(Ok(mut nuevo)) => {
+                std::mem::swap(buf, &mut nuevo);
+                if nuevo.len() == self.tam {
+                    if let Some(u) = &self.usados {
+                        let _ = u.send(nuevo);
+                    }
+                }
+                Ok(true)
             }
+            Ok(Err(e)) => Err(e),
+            // El hilo lector acabó: lo que quedara a medias no es un fotograma.
+            Err(_) => Ok(false),
         }
-        Ok(true)
     }
 
     /// Espera a que ffmpeg acabe y a que se haya leído todo su stderr.
     pub fn terminar(mut self) -> io::Result<ExitStatus> {
-        // Sin la tubería, un ffmpeg al que ya no se le leen fotogramas
-        // termina en vez de quedarse esperando.
-        self.salida = None;
+        // Sin nadie que recoja fotogramas, el hilo lector suelta la tubería
+        // y un ffmpeg al que ya no se le leen termina en vez de quedarse
+        // esperando.
+        self.fotogramas = None;
+        self.usados = None;
         let estado = self.hijo.take().expect("hijo").wait();
-        if let Some(h) = self.errores.take() {
+        for h in [self.lectura.take(), self.errores.take()].into_iter().flatten() {
             let _ = h.join();
         }
         estado

@@ -21,7 +21,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::cv::{cierre_horizontal, componentes, en_rango, Hsv};
+use crate::cv::{cierre_horizontal_bit, clasificar, componentes, hsv_en, Hsv};
 use crate::storage::MatchMetadata;
 
 pub const FICHERO: &str = "barras.json";
@@ -369,9 +369,10 @@ fn redondear_np_3(v: f64) -> f64 {
 }
 
 /// `(cumple(p)).mean(axis=1).max()` sobre `hsv[filas, cols]`: la mejor fila.
-/// 0 si el trozo está vacío.
+/// 0 si el trozo está vacío. `fr` es el fotograma BGR: el HSV se saca sólo de
+/// los píxeles que se miran.
 fn mejor_fila(
-    hsv: &[Hsv],
+    fr: &[u8],
     w: usize,
     filas: std::ops::Range<usize>,
     cols: std::ops::Range<usize>,
@@ -382,18 +383,18 @@ fn mejor_fila(
     }
     let n = cols.len() as f64;
     filas
-        .map(|y| hsv[y * w + cols.start..y * w + cols.end].iter().filter(|p| cumple(**p)).count() as f64 / n)
+        .map(|y| cols.clone().filter(|x| cumple(hsv_en(fr, y * w + x))).count() as f64 / n)
         .fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// `np.median` de los V de `hsv[filas, cols]` (no vacío): con un número par
-/// de valores, la media de los dos centrales.
-fn mediana_v(hsv: &[Hsv], w: usize, filas: std::ops::Range<usize>, cols: std::ops::Range<usize>) -> f64 {
+/// de valores, la media de los dos centrales. `fr` es el fotograma BGR.
+fn mediana_v(fr: &[u8], w: usize, filas: std::ops::Range<usize>, cols: std::ops::Range<usize>) -> f64 {
     let mut cuenta = [0usize; 256];
     let mut n = 0;
     for y in filas {
-        for p in &hsv[y * w + cols.start..y * w + cols.end] {
-            cuenta[p[2] as usize] += 1;
+        for x in cols.clone() {
+            cuenta[hsv_en(fr, y * w + x)[2] as usize] += 1;
             n += 1;
         }
     }
@@ -415,106 +416,27 @@ fn mediana_v(hsv: &[Hsv], w: usize, filas: std::ops::Range<usize>, cols: std::op
     }
 }
 
-/// Las barras de campeón de un fotograma HSV `w × h`, ya sin duplicados.
+/// Las barras de campeón de un fotograma BGR `w × h`, ya sin duplicados.
 /// `x, y`: centro aproximado del campeón en píxeles del vídeo. `hp`: 0..1.
-fn barras_de(hsv: &[Hsv], w: usize, h: usize) -> Vec<Bar> {
+///
+/// El script pasaba el fotograma entero a HSV; aquí sólo se clasifica cada
+/// píxel por los tres colores, y el HSV de las cajas y marcos se saca de los
+/// pocos píxeles que se miran. Da lo mismo y es mucho menos trabajo.
+fn barras_de(fr: &[u8], w: usize, h: usize) -> Vec<Bar> {
     let hf = h as f64;
     let alto = RELLENO * hf;
     let largo = BARRA * hf;
-    let caja = CAJA * hf;
-    // Las marcas negras de cada 100 de vida parten el relleno: se cierran.
-    let k = ((alto * 0.35) as i64).max(3) as usize;
-    let mut out: Vec<Bar> = Vec::new();
-    for (team, rango) in COLORES {
-        let m: Vec<bool> = hsv.iter().map(|p| en_rango(*p, rango)).collect();
-        let m = cierre_horizontal(&m, w, h, k);
-        for c in componentes(&m, w, h) {
-            let (x, y, cw, ch) = (c.x as i64, c.y as i64, c.ancho as i64, c.alto as i64);
-            let (cwf, chf) = (cw as f64, ch as f64);
-            if !(0.55 * alto <= chf && chf <= 1.35 * alto) || cwf > 1.08 * largo || (c.area as f64) < 0.5 * cwf * chf {
-                continue;
-            }
-            // La caja del nivel: oscura, con el número en blanco, justo a la izquierda.
-            let cx0 = (x as f64 - caja - 0.004 * hf) as i64;
-            let cx1 = (x as f64 - 0.002 * hf) as i64;
-            let cy0 = (y as f64 - 0.003 * hf) as i64;
-            let cy1 = ((y + ch) as f64 + 0.004 * hf) as i64;
-            if cx0 < 0 || cy0 < 0 || cy1 > h as i64 {
-                continue;
-            }
-            let (fy, fx) = (corte(cy0, cy1, h), corte(cx0, cx1, w));
-            if fy.is_empty() || fx.is_empty() {
-                continue;
-            }
-            let n = (fy.len() * fx.len()) as f64;
-            let (mut blancos, mut suma_v) = (0usize, 0u64);
-            for yy in fy {
-                for p in &hsv[yy * w + fx.start..yy * w + fx.end] {
-                    blancos += (p[2] > 190 && p[1] < 70) as usize;
-                    suma_v += p[2] as u64;
-                }
-            }
-            let blanco = blancos as f64 / n;
-            // Un "1" son pocos píxeles blancos: el mínimo es bajo a propósito.
-            if !(0.015..=0.45).contains(&blanco) || suma_v as f64 / n > 140.0 {
-                continue;
-            }
-            // El marco gris que rodea la barra entera, encima del relleno y
-            // entre la vida y el recurso. El texto azul del chat y la barra de
-            // maná del HUD pasaban todo lo anterior y no tienen marco.
-            // Medido en 1440p: una fila negra pegada al relleno y, tras ella,
-            // dos de gris (S < 30, V ~80-110). Se busca la mejor fila de gris
-            // por encima y por debajo, a menos de 0,004 del alto.
-            let x1 = (w as i64).min((x as f64 + largo) as i64);
-            let margen = ((0.004 * hf).round_ties_even() as i64).max(3);
-            let cols = corte(x, x1, w);
-            let gris = |p: Hsv| p[1] < 90 && p[2] > 25 && p[2] < 150;
-            // En 1080p no queda fila gris entre la vida y el recurso: lo que
-            // hay debajo es la barra de maná/energía, de color lleno (o su
-            // parte vacía, negra).
-            let recurso = |p: Hsv| (p[1] > 100 && p[2] > 80) || p[2] < 40;
-            let arriba = mejor_fila(hsv, w, corte((y - margen).max(0), y, h), cols.clone(), gris);
-            let debajo = corte(y + ch, y + ch + margen + 2, h);
-            let abajo = mejor_fila(hsv, w, debajo.clone(), cols.clone(), gris)
-                .max(0.8 * mejor_fila(hsv, w, debajo, cols, recurso));
-            if arriba.min(abajo) < 0.5 {
-                continue;
-            }
-            // Lo que falta de vida es negro. El indicador azul de cada clic de
-            // movimiento pasaba como una barra aliada casi vacía, con suelo a
-            // la derecha en vez de barra vacía.
-            if cwf < 0.85 * largo {
-                let (fy, fx) = (corte(y + 2, y + ch - 2, h), corte(x + cw + 2, x1, w));
-                if !fy.is_empty() && !fx.is_empty() && mediana_v(hsv, w, fy, fx) > 60.0 {
-                    continue;
-                }
-            }
-            // El borde derecho del relleno, en esa franja, da la vida: la
-            // última columna cuya media de la máscara (0/255) pasa de 127.
-            let (fy, fx) = (corte(y, y + ch, h), corte(x, (x as f64 + largo) as i64, w));
-            let filas = fy.len() as f64;
-            let ultima = fx.clone().rev().find(|&xx| {
-                (fy.clone().filter(|&yy| m[yy * w + xx]).count() * 255) as f64 / filas > 127.0
-            });
-            let hp = match ultima {
-                Some(xx) => {
-                    let v = (xx - fx.start + 1) as f64 / largo;
-                    if v < 1.0 {
-                        redondear_np_3(v)
-                    } else {
-                        1.0
-                    }
-                }
-                None => 0.0,
-            };
-            out.push(Bar {
-                team: team.to_string(),
-                x: redondear(x as f64 + largo / 2.0, 1),
-                y: redondear(y as f64 + AL_CUERPO * hf, 1),
-                hp,
-            });
-        }
-    }
+    let clases = clasificar(&fr[..w * h * 3], &COLORES.map(|(_, r)| r));
+    // Cada color va por su cuenta, en su hilo; se juntan en el orden de `COLORES`.
+    let mut out: Vec<Bar> = std::thread::scope(|s| {
+        let hilos: Vec<_> = (0..COLORES.len())
+            .map(|i| {
+                let clases = &clases;
+                s.spawn(move || barras_de_color(fr, clases, i, w, h))
+            })
+            .collect();
+        hilos.into_iter().flat_map(|hilo| hilo.join().expect("hilo de barras")).collect()
+    });
     // Un mismo campeón no puede dar dos barras: si dos caen encima, la más larga.
     out.sort_by(|a, b| b.hp.total_cmp(&a.hp));
     let mut finales: Vec<Bar> = Vec::new();
@@ -524,6 +446,107 @@ fn barras_de(hsv: &[Hsv], w: usize, h: usize) -> Vec<Bar> {
         }
     }
     finales
+}
+
+/// Las barras del color `COLORES[i]` de un fotograma BGR, con duplicados.
+/// `clases` es la salida de [`clasificar`] con los rangos de `COLORES`.
+fn barras_de_color(fr: &[u8], clases: &[u8], i: usize, w: usize, h: usize) -> Vec<Bar> {
+    let team = COLORES[i].0;
+    let hf = h as f64;
+    let alto = RELLENO * hf;
+    let largo = BARRA * hf;
+    let caja = CAJA * hf;
+    // Las marcas negras de cada 100 de vida parten el relleno: se cierran.
+    let k = ((alto * 0.35) as i64).max(3) as usize;
+    let mut out: Vec<Bar> = Vec::new();
+    let m = cierre_horizontal_bit(clases, 1 << i, w, h, k);
+    for c in componentes(&m, w, h) {
+        let (x, y, cw, ch) = (c.x as i64, c.y as i64, c.ancho as i64, c.alto as i64);
+        let (cwf, chf) = (cw as f64, ch as f64);
+        if !(0.55 * alto <= chf && chf <= 1.35 * alto) || cwf > 1.08 * largo || (c.area as f64) < 0.5 * cwf * chf {
+            continue;
+        }
+        // La caja del nivel: oscura, con el número en blanco, justo a la izquierda.
+        let cx0 = (x as f64 - caja - 0.004 * hf) as i64;
+        let cx1 = (x as f64 - 0.002 * hf) as i64;
+        let cy0 = (y as f64 - 0.003 * hf) as i64;
+        let cy1 = ((y + ch) as f64 + 0.004 * hf) as i64;
+        if cx0 < 0 || cy0 < 0 || cy1 > h as i64 {
+            continue;
+        }
+        let (fy, fx) = (corte(cy0, cy1, h), corte(cx0, cx1, w));
+        if fy.is_empty() || fx.is_empty() {
+            continue;
+        }
+        let n = (fy.len() * fx.len()) as f64;
+        let (mut blancos, mut suma_v) = (0usize, 0u64);
+        for yy in fy {
+            for p in fx.clone().map(|xx| hsv_en(fr, yy * w + xx)) {
+                blancos += (p[2] > 190 && p[1] < 70) as usize;
+                suma_v += p[2] as u64;
+            }
+        }
+        let blanco = blancos as f64 / n;
+        // Un "1" son pocos píxeles blancos: el mínimo es bajo a propósito.
+        if !(0.015..=0.45).contains(&blanco) || suma_v as f64 / n > 140.0 {
+            continue;
+        }
+        // El marco gris que rodea la barra entera, encima del relleno y
+        // entre la vida y el recurso. El texto azul del chat y la barra de
+        // maná del HUD pasaban todo lo anterior y no tienen marco.
+        // Medido en 1440p: una fila negra pegada al relleno y, tras ella,
+        // dos de gris (S < 30, V ~80-110). Se busca la mejor fila de gris
+        // por encima y por debajo, a menos de 0,004 del alto.
+        let x1 = (w as i64).min((x as f64 + largo) as i64);
+        let margen = ((0.004 * hf).round_ties_even() as i64).max(3);
+        let cols = corte(x, x1, w);
+        let gris = |p: Hsv| p[1] < 90 && p[2] > 25 && p[2] < 150;
+        // En 1080p no queda fila gris entre la vida y el recurso: lo que
+        // hay debajo es la barra de maná/energía, de color lleno (o su
+        // parte vacía, negra).
+        let recurso = |p: Hsv| (p[1] > 100 && p[2] > 80) || p[2] < 40;
+        let arriba = mejor_fila(fr, w, corte((y - margen).max(0), y, h), cols.clone(), gris);
+        let debajo = corte(y + ch, y + ch + margen + 2, h);
+        let abajo = mejor_fila(fr, w, debajo.clone(), cols.clone(), gris)
+            .max(0.8 * mejor_fila(fr, w, debajo, cols, recurso));
+        if arriba.min(abajo) < 0.5 {
+            continue;
+        }
+        // Lo que falta de vida es negro. El indicador azul de cada clic de
+        // movimiento pasaba como una barra aliada casi vacía, con suelo a
+        // la derecha en vez de barra vacía.
+        if cwf < 0.85 * largo {
+            let (fy, fx) = (corte(y + 2, y + ch - 2, h), corte(x + cw + 2, x1, w));
+            if !fy.is_empty() && !fx.is_empty() && mediana_v(fr, w, fy, fx) > 60.0 {
+                continue;
+            }
+        }
+        // El borde derecho del relleno, en esa franja, da la vida: la
+        // última columna cuya media de la máscara (0/255) pasa de 127.
+        let (fy, fx) = (corte(y, y + ch, h), corte(x, (x as f64 + largo) as i64, w));
+        let filas = fy.len() as f64;
+        let ultima = fx.clone().rev().find(|&xx| {
+            (fy.clone().filter(|&yy| m[yy * w + xx]).count() * 255) as f64 / filas > 127.0
+        });
+        let hp = match ultima {
+            Some(xx) => {
+                let v = (xx - fx.start + 1) as f64 / largo;
+                if v < 1.0 {
+                    redondear_np_3(v)
+                } else {
+                    1.0
+                }
+            }
+            None => 0.0,
+        };
+        out.push(Bar {
+            team: team.to_string(),
+            x: redondear(x as f64 + largo / 2.0, 1),
+            y: redondear(y as f64 + AL_CUERPO * hf, 1),
+            hp,
+        });
+    }
+    out
 }
 
 /// Las claves en el orden en que las escribía el script.
@@ -586,8 +609,7 @@ pub(crate) fn leer_video(
                 Ok(false) => break,
                 Err(e) => return Err(FalloLectura::Leer(format!("leyendo fotogramas: {e}"))),
             }
-            let hsv = crate::cv::imagen_a_hsv(&buf);
-            frames.push(Frame { t: redondear(desde + k as f64 / FPS, 3), bars: barras_de(&hsv, w, h) });
+            frames.push(Frame { t: redondear(desde + k as f64 / FPS, 3), bars: barras_de(&buf, w, h) });
             k += 1;
         }
         // Como el script, que no miraba el código de salida: lo leído vale.
@@ -768,9 +790,10 @@ mod tests {
 
     #[test]
     fn mediana_como_numpy() {
-        let hsv: Vec<Hsv> = [10u8, 70, 50, 200].iter().map(|v| [0, 0, *v]).collect();
-        assert_eq!(mediana_v(&hsv, 4, 0..1, 0..4), 60.0);
-        assert_eq!(mediana_v(&hsv, 4, 0..1, 0..3), 50.0);
+        // Grises: su V es el propio valor.
+        let fr: Vec<u8> = [10u8, 70, 50, 200].iter().flat_map(|v| [*v; 3]).collect();
+        assert_eq!(mediana_v(&fr, 4, 0..1, 0..4), 60.0);
+        assert_eq!(mediana_v(&fr, 4, 0..1, 0..3), 50.0);
     }
 
     /// Un fotograma 400×1080 con tu barra: relleno amarillo con una marca negra
@@ -799,8 +822,7 @@ mod tests {
         pinta(85, 500, 3, 8, [255, 255, 255]);
         // Aliada en (100, 800) sin marco ni caja: no pasa.
         pinta(100, 800, 60, 10, [202, 139, 43]);
-        let hsv = crate::cv::imagen_a_hsv(&fr);
-        let b = barras_de(&hsv, w, h);
+        let b = barras_de(&fr, w, h);
         // x = 100 + 95,04/2; y = 500 + 0,075·1080; hp = 60/95,04.
         assert_eq!(b, [bar("self", 147.5, 581.0, 0.631)]);
     }

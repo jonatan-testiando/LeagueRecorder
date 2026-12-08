@@ -31,6 +31,7 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - T5c [S8] worker+parent — hud_vida.py → Rust; png crate (0.17.16, already in lock via Tauri) instead of hand-written decoder; f64 dot instead of OpenBLAS emulation; verify: JSON byte-identical on 7 videos + 5 edge cases, scores within 7e-7, Rust faster (7.6 vs 8.0 s, 0.62 vs 0.92 s); cargo test 431 passed. Risk: item 5 (new direct dependency, locked version). commit: feat(hud)
 - T5d [S11] worker — ort =2.0.0-rc.15 (load-dynamic, api-30) + onnxruntime-win-x64-1.30.0 (SHA256 C6BA983B…0BA949) via scripts/fetch-onnxruntime.ps1; release.yml step; tauri.conf.json resource; src-tauri/src/onnx.rs; both models bit-identical to Python onnxruntime; cargo test 433 passed. Risk: item 5. commit: build(onnx)
 - T5e [S8,S11] worker — minimap_positions.py → Rust via ort; JSON byte-identical on 5 runs (1440p, 1080p, custom rect, AV1, resume); Rust 5.7 s vs Python 6.9 s; dropped ultralytics/CUDA dev paths; cargo test 448 passed. Risk: item 4 (cancel flag + ffmpeg kill across threads). commit: feat(minimapa)
+- T5f [S8] worker — camera_snaps.py → Rust (phaseCorrelate in cv.rs, tolerance parity). commit: pending
 - T5 [S8] later — remaining scripts: barras, hud_vida, minimap_positions (ort), camera_snaps, yolo_backend, analyzer. Explorer estimate 4-7 weeks total; Python can only leave the installer once all are ported.
 - T6 [S3] later — trim features / real-match regression corpus.
 - T7 [S3] later — release cadence + beta channel.
@@ -50,3 +51,4 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - L11 (user): ONNX: "ort con onnxruntime.dll empaquetada".
 - L12: T5d verify: no blockers; parent confirmed the pinned SHA256 against the real GitHub download (fetch-onnxruntime.ps1 -Force: SHA256 OK). Native review due, blocked by reviewer config.
 - L13: T5e verify: no blockers; advisories A1 (stale ffmpeg PID could be taskkilled after exit) and A2 (panic leaves match stuck in en_curso) fixed inline by the parent; cargo test 448 passed. Native review due, blocked by reviewer config.
+- L14: T5f camera_snaps worker crashed (0xC0000409, 3rd time) early; split into T5f-1 (FFT + phaseCorrelate in cv.rs: shift within 4.5e-5 px and response within 2.4e-6 of cv2 on 24 cases; Hann bit-exact; 455 tests) and T5f-2 (camera_snaps.rs port).

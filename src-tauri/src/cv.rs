@@ -16,6 +16,9 @@
 //!   `cv2.findContours(.., RETR_EXTERNAL, ..)`, en su orden.
 //! - [`leer_png`]: `cv2.imread(.., IMREAD_UNCHANGED)` de un PNG, con el crate
 //!   `png` (el mismo que ya trae Tauri).
+//! - [`ventana_hann`] y [`fase_correlacion`]: `cv2.createHanningWindow` y
+//!   `cv2.phaseCorrelate`, con una DFT propia ([`Fft`]) en `f64`: estas dos
+//!   coinciden con tolerancia, no bit a bit (S8).
 //!
 //! Las usan [`crate::oleadas`], [`crate::barras`], [`crate::hud`] y
 //! [`crate::minimap`].
@@ -695,6 +698,373 @@ fn bilineal_fija(
     out
 }
 
+// ------------------------------------------------------------ DFT y correlación de fase
+//
+// Lo que necesita `camera_snaps` (`cv2.createHanningWindow` y
+// `cv2.phaseCorrelate`). OpenCV hace la DFT en `float` con su propio
+// algoritmo; aquí va en `f64`, así que el resultado coincide con tolerancia,
+// no bit a bit (S8). Hasta que lo use `camera_snaps` solo lo usan los tests:
+// de ahí los `allow(dead_code)`.
+
+/// Un número complejo en `f64`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Complejo {
+    pub(crate) re: f64,
+    pub(crate) im: f64,
+}
+
+impl Complejo {
+    #[inline(always)]
+    fn conj(self) -> Complejo {
+        Complejo { re: self.re, im: -self.im }
+    }
+    #[inline(always)]
+    fn escala(self, k: f64) -> Complejo {
+        Complejo { re: self.re * k, im: self.im * k }
+    }
+}
+
+impl std::ops::Add for Complejo {
+    type Output = Complejo;
+    #[inline(always)]
+    fn add(self, o: Complejo) -> Complejo {
+        Complejo { re: self.re + o.re, im: self.im + o.im }
+    }
+}
+
+impl std::ops::Sub for Complejo {
+    type Output = Complejo;
+    #[inline(always)]
+    fn sub(self, o: Complejo) -> Complejo {
+        Complejo { re: self.re - o.re, im: self.im - o.im }
+    }
+}
+
+impl std::ops::Mul for Complejo {
+    type Output = Complejo;
+    #[inline(always)]
+    fn mul(self, o: Complejo) -> Complejo {
+        Complejo { re: self.re * o.re - self.im * o.im, im: self.re * o.im + self.im * o.re }
+    }
+}
+
+/// Una DFT 1-D de tamaño fijo `n` (cualquiera ≥ 1), sin normalizar en ningún
+/// sentido: `X[k] = Σ x[j]·e^{∓2πi·jk/n}` (`-` la directa, `+` la inversa),
+/// como `cv2.dft`/`cv2.idft` sin `DFT_SCALE`.
+///
+/// Cooley-Tukey de radios 4, 2, 3 y 5 (los tamaños que da [`tam_dft_optimo`]);
+/// cualquier otro factor primo pasa por Bluestein, que la convierte en una
+/// convolución de tamaño potencia de dos.
+pub(crate) struct Fft {
+    n: usize,
+    radios: Vec<usize>,
+    /// `e^{-2πik/n}` para `k < n`.
+    giros: Vec<Complejo>,
+    bluestein: Option<Box<Bluestein>>,
+}
+
+struct Bluestein {
+    /// `e^{-πi·k²/n}` para `k < n`.
+    chirp: Vec<Complejo>,
+    /// La DFT de tamaño `m` (potencia de dos, `≥ 2n - 1`) de la convolución.
+    fft: Fft,
+    /// La DFT del conjugado del chirp, extendido en círculo a `m`.
+    filtro: Vec<Complejo>,
+}
+
+impl Fft {
+    pub(crate) fn nueva(n: usize) -> Fft {
+        assert!(n >= 1, "DFT de tamaño 0");
+        let mut radios = Vec::new();
+        let mut resto = n;
+        for p in [4, 2, 3, 5] {
+            while resto % p == 0 {
+                radios.push(p);
+                resto /= p;
+            }
+        }
+        if resto != 1 {
+            let m = (2 * n - 1).next_power_of_two();
+            // k² mod 2n para que el ángulo no pierda precisión con k grande.
+            let chirp: Vec<Complejo> = (0..n as u64)
+                .map(|k| polar(-std::f64::consts::PI * ((k * k) % (2 * n as u64)) as f64 / n as f64))
+                .collect();
+            let mut b = vec![Complejo::default(); m];
+            for k in 0..n {
+                b[k] = chirp[k].conj();
+                b[(m - k) % m] = chirp[k].conj();
+            }
+            let fft = Fft::nueva(m);
+            let mut filtro = vec![Complejo::default(); m];
+            fft.directa(&b, &mut filtro);
+            return Fft { n, radios: Vec::new(), giros: Vec::new(), bluestein: Some(Box::new(Bluestein { chirp, fft, filtro })) };
+        }
+        let giros = (0..n).map(|k| polar(-2.0 * std::f64::consts::PI * k as f64 / n as f64)).collect();
+        Fft { n, radios, giros, bluestein: None }
+    }
+
+    /// La DFT de `e` en `s` (los dos de largo `n`).
+    #[allow(dead_code)] // la usará `camera_snaps`
+    pub(crate) fn transformar(&self, e: &[Complejo], s: &mut [Complejo], inversa: bool) {
+        assert!(e.len() == self.n && s.len() == self.n);
+        if inversa {
+            // DFT⁻¹(x) = conj(DFT(conj(x))), sin el 1/n.
+            let c: Vec<Complejo> = e.iter().map(|z| z.conj()).collect();
+            self.directa(&c, s);
+            s.iter_mut().for_each(|z| *z = z.conj());
+        } else {
+            self.directa(e, s);
+        }
+    }
+
+    fn directa(&self, e: &[Complejo], s: &mut [Complejo]) {
+        let Some(b) = &self.bluestein else { return self.paso(e, 1, s, &self.radios) };
+        let m = b.filtro.len();
+        let mut a = vec![Complejo::default(); m];
+        for k in 0..self.n {
+            a[k] = e[k] * b.chirp[k];
+        }
+        let mut fa = vec![Complejo::default(); m];
+        b.fft.directa(&a, &mut fa);
+        // Convolución circular: DFT⁻¹(DFT(a)·filtro)/m, la inversa con conjugados.
+        fa.iter_mut().zip(&b.filtro).for_each(|(z, f)| *z = (*z * *f).conj());
+        b.fft.directa(&fa, &mut a);
+        for k in 0..self.n {
+            s[k] = b.chirp[k] * a[k].conj().escala(1.0 / m as f64);
+        }
+    }
+
+    /// Un nivel de Cooley-Tukey por decimación en el tiempo: `s` (de largo
+    /// `n'`) recibe la DFT de `e[0], e[paso], e[2·paso], ...`, con
+    /// `paso = n / n'`, y `radios` los factores de `n'`.
+    fn paso(&self, e: &[Complejo], paso: usize, s: &mut [Complejo], radios: &[usize]) {
+        let n = s.len();
+        if n == 1 {
+            s[0] = e[0];
+            return;
+        }
+        let p = radios[0];
+        let m = n / p;
+        for r in 0..p {
+            if m == 1 {
+                s[r] = e[r * paso];
+            } else {
+                self.paso(&e[r * paso..], paso * p, &mut s[r * m..(r + 1) * m], &radios[1..]);
+            }
+        }
+        // W_{n'}^t = giros[t·paso].
+        if p == 2 {
+            for k in 0..m {
+                let (a, b) = (s[k], s[m + k] * self.giros[k * paso]);
+                s[k] = a + b;
+                s[m + k] = a - b;
+            }
+            return;
+        }
+        let mut t = [Complejo::default(); 5];
+        if p == 4 {
+            // W_4 = -i.
+            let menos_i = |z: Complejo| Complejo { re: z.im, im: -z.re };
+            for k in 0..m {
+                for r in 0..4 {
+                    t[r] = s[r * m + k] * self.giros[r * k * paso];
+                }
+                let (a, b, c, d) = (t[0] + t[2], t[0] - t[2], t[1] + t[3], menos_i(t[1] - t[3]));
+                s[k] = a + c;
+                s[m + k] = b + d;
+                s[2 * m + k] = a - c;
+                s[3 * m + k] = b - d;
+            }
+            return;
+        }
+        if p == 3 {
+            // W_3 = -1/2 - i·√3/2.
+            let k3 = 3f64.sqrt() / 2.0;
+            for k in 0..m {
+                let (t0, t1, t2) = (s[k], s[m + k] * self.giros[k * paso], s[2 * m + k] * self.giros[2 * k * paso]);
+                let (suma, dif) = (t1 + t2, t1 - t2);
+                let medio = t0 - suma.escala(0.5);
+                let rot = Complejo { re: k3 * dif.im, im: -k3 * dif.re };
+                s[k] = t0 + suma;
+                s[m + k] = medio + rot;
+                s[2 * m + k] = medio - rot;
+            }
+            return;
+        }
+        // W_p^j, j < p.
+        let mut wp = [Complejo::default(); 5];
+        for (j, w) in wp.iter_mut().enumerate().take(p) {
+            *w = self.giros[j * m * paso];
+        }
+        for k in 0..m {
+            for r in 0..p {
+                t[r] = s[r * m + k] * self.giros[r * k * paso];
+            }
+            for q in 0..p {
+                let (mut acc, mut j) = (t[0], 0);
+                for &tr in &t[1..p] {
+                    j += q;
+                    if j >= p {
+                        j -= p;
+                    }
+                    acc = acc + tr * wp[j];
+                }
+                s[q * m + k] = acc;
+            }
+        }
+    }
+}
+
+fn polar(angulo: f64) -> Complejo {
+    let (s, c) = angulo.sin_cos();
+    Complejo { re: c, im: s }
+}
+
+/// DFT 2-D en el sitio de `datos` (`alto` filas de `ancho`): filas y luego
+/// columnas, con los planes ya hechos.
+fn fft_2d_con(datos: &mut [Complejo], filas: &Fft, columnas: &Fft, inversa: bool) {
+    let (ancho, alto) = (filas.n, columnas.n);
+    assert_eq!(datos.len(), ancho * alto);
+    if inversa {
+        datos.iter_mut().for_each(|z| *z = z.conj());
+    }
+    let mut tmp = vec![Complejo::default(); ancho.max(alto)];
+    for fila in datos.chunks_exact_mut(ancho) {
+        filas.directa(fila, &mut tmp[..ancho]);
+        fila.copy_from_slice(&tmp[..ancho]);
+    }
+    let mut col = vec![Complejo::default(); alto];
+    for x in 0..ancho {
+        for y in 0..alto {
+            col[y] = datos[y * ancho + x];
+        }
+        columnas.directa(&col, &mut tmp[..alto]);
+        for y in 0..alto {
+            datos[y * ancho + x] = tmp[y];
+        }
+    }
+    if inversa {
+        datos.iter_mut().for_each(|z| *z = z.conj());
+    }
+}
+
+/// DFT 2-D en el sitio, sin normalizar (como `cv2.dft`/`cv2.idft` sin
+/// `DFT_SCALE`, con salida compleja completa).
+#[allow(dead_code)] // la usará `camera_snaps`
+pub(crate) fn fft_2d(datos: &mut [Complejo], ancho: usize, alto: usize, inversa: bool) {
+    fft_2d_con(datos, &Fft::nueva(ancho), &Fft::nueva(alto), inversa);
+}
+
+/// `cv2.getOptimalDFTSize(n)`: el menor `2^a·3^b·5^c ≥ n`.
+pub(crate) fn tam_dft_optimo(n: usize) -> usize {
+    let mut mejor = usize::MAX;
+    let mut p2 = 1;
+    while p2 < n.max(1) * 2 {
+        let mut p3 = p2;
+        while p3 < n.max(1) * 2 {
+            let mut p5 = p3;
+            while p5 < n {
+                p5 *= 5;
+            }
+            mejor = mejor.min(p5);
+            p3 *= 3;
+        }
+        p2 *= 2;
+    }
+    mejor
+}
+
+/// `cv2.createHanningWindow((ancho, alto), cv2.CV_32F)`: fila `i`, columna
+/// `j` vale `sqrt(wr(i)·wc(j))` con `w(k) = 0.5·(1 - cos(2πk/(n-1)))`, el
+/// producto en `f64` redondeado a `f32` y la raíz en `f32`. Como OpenCV, pide
+/// `ancho > 1` y `alto > 1` (con 1 la fórmula divide por cero).
+#[allow(dead_code)] // la usará `camera_snaps`
+pub(crate) fn ventana_hann(ancho: usize, alto: usize) -> Vec<f32> {
+    assert!(ancho > 1 && alto > 1, "createHanningWindow pide al menos 2×2");
+    let w = |k: usize, n: usize| 0.5 * (1.0 - (2.0 * std::f64::consts::PI / (n - 1) as f64 * k as f64).cos());
+    let wc: Vec<f64> = (0..ancho).map(|j| w(j, ancho)).collect();
+    let mut v = Vec::with_capacity(ancho * alto);
+    for i in 0..alto {
+        let wr = w(i, alto);
+        v.extend(wc.iter().map(|&c| ((wr * c) as f32).sqrt()));
+    }
+    v
+}
+
+/// `cv2.phaseCorrelate(a, b, ventana)` de dos imágenes `f32` de `ancho ×
+/// alto`: devuelve `((dx, dy), respuesta)`, el desplazamiento de `b` respecto
+/// de `a` (si `b(x, y) = a(x - dx, y - dy)` da `(dx, dy)`).
+///
+/// Los pasos de OpenCV (`phasecorr.cpp`): relleno con ceros hasta
+/// [`tam_dft_optimo`] en cada eje (también la ventana), producto por la
+/// ventana en `f32`, `P = A·conj(B)`, `C = P·|P| / (|P|² + FLT_EPSILON)`, DFT
+/// inversa sin escalar, `fftShift` (el origen a `(N/2, M/2)`), el primer
+/// máximo en orden de filas, y el centroide ponderado en su vecindad 5×5
+/// recortada al borde (sin dar la vuelta). La respuesta es la suma de esa
+/// vecindad / `(N·M)`; el desplazamiento, `(N/2, M/2) - centroide`.
+#[allow(dead_code)] // la usará `camera_snaps`
+pub(crate) fn fase_correlacion(
+    a: &[f32],
+    b: &[f32],
+    ancho: usize,
+    alto: usize,
+    ventana: Option<&[f32]>,
+) -> ((f64, f64), f64) {
+    assert!(a.len() == ancho * alto && b.len() == ancho * alto);
+    assert!(ventana.is_none_or(|v| v.len() == ancho * alto));
+    let (n, m) = (tam_dft_optimo(ancho), tam_dft_optimo(alto));
+    // Las dos imágenes son reales: van juntas en una DFT, `a + i·b`, y luego
+    // se separan con la simetría de Hermite.
+    let mut z = vec![Complejo::default(); n * m];
+    for y in 0..alto {
+        for x in 0..ancho {
+            let i = y * ancho + x;
+            let k = ventana.map_or(1.0, |v| v[i]);
+            z[y * n + x] = Complejo { re: (a[i] * k) as f64, im: (b[i] * k) as f64 };
+        }
+    }
+    let (filas, columnas) = (Fft::nueva(n), Fft::nueva(m));
+    fft_2d_con(&mut z, &filas, &columnas, false);
+    let mut c = vec![Complejo::default(); n * m];
+    for v in 0..m {
+        for u in 0..n {
+            let (zk, zs) = (z[v * n + u], z[(m - v) % m * n + (n - u) % n].conj());
+            let fa = (zk + zs).escala(0.5);
+            let d = zk - zs;
+            let fb = Complejo { re: d.im * 0.5, im: -d.re * 0.5 };
+            let p = fa * fb.conj();
+            let mag = (p.re * p.re + p.im * p.im).sqrt();
+            c[v * n + u] = p.escala(mag / (mag * mag + f32::EPSILON as f64));
+        }
+    }
+    fft_2d_con(&mut c, &filas, &columnas, true);
+    let mut r = vec![0.0f64; n * m];
+    for y in 0..m {
+        for x in 0..n {
+            r[(y + m / 2) % m * n + (x + n / 2) % n] = c[y * n + x].re;
+        }
+    }
+    let mut pico = 0;
+    for (i, &v) in r.iter().enumerate() {
+        if v > r[pico] {
+            pico = i;
+        }
+    }
+    let (px, py) = (pico % n, pico / n);
+    let (mut cx, mut cy, mut suma) = (0.0, 0.0, 0.0);
+    for y in py.saturating_sub(2)..=(py + 2).min(m - 1) {
+        for x in px.saturating_sub(2)..=(px + 2).min(n - 1) {
+            let v = r[y * n + x];
+            cx += x as f64 * v;
+            cy += y as f64 * v;
+            suma += v;
+        }
+    }
+    let respuesta = suma / (n * m) as f64;
+    suma += f64::EPSILON;
+    ((n as f64 / 2.0 - cx / suma, m as f64 / 2.0 - cy / suma), respuesta)
+}
+
 // ------------------------------------------------------------ PNG
 
 /// Una imagen como la da `cv2.imread(f, cv2.IMREAD_UNCHANGED)`: `canales` 1
@@ -1144,4 +1514,169 @@ mod tests {
         assert_eq!(leer_png(b"no es un png"), None);
     }
 
+    fn dft_ingenua(x: &[Complejo], inversa: bool) -> Vec<Complejo> {
+        let n = x.len();
+        let s = if inversa { 1.0 } else { -1.0 };
+        (0..n)
+            .map(|k| {
+                x.iter().enumerate().fold(Complejo::default(), |acc, (j, v)| {
+                    acc + *v * polar(s * 2.0 * std::f64::consts::PI * ((j * k) % n) as f64 / n as f64)
+                })
+            })
+            .collect()
+    }
+
+    /// Números de una congruencial fija, para no depender de un crate de azar.
+    fn azar(semilla: &mut u64) -> f64 {
+        *semilla = semilla.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (*semilla >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn complejos(n: usize, s: &mut u64) -> Vec<Complejo> {
+        (0..n).map(|_| Complejo { re: azar(s) - 0.5, im: azar(s) - 0.5 }).collect()
+    }
+
+    fn error(a: &[Complejo], b: &[Complejo]) -> f64 {
+        a.iter().zip(b).map(|(a, b)| (a.re - b.re).abs().max((a.im - b.im).abs())).fold(0.0, f64::max)
+    }
+
+    /// La directa y la inversa contra la DFT de la definición, en todos los
+    /// tamaños hasta 40 (radios 2/3/5 y Bluestein) y algunos grandes, y la ida
+    /// y vuelta (`inversa(directa(x)) / n == x`).
+    #[test]
+    fn fft_igual_que_la_dft_en_cualquier_tamano() {
+        let mut s = 7u64;
+        for n in (1..=40).chain([97, 121, 210, 256, 270, 480, 1009]) {
+            let x = complejos(n, &mut s);
+            let plan = Fft::nueva(n);
+            let (mut y, mut v) = (vec![Complejo::default(); n], vec![Complejo::default(); n]);
+            for inversa in [false, true] {
+                plan.transformar(&x, &mut y, inversa);
+                let err = error(&y, &dft_ingenua(&x, inversa));
+                assert!(err < 1e-12 * n as f64 + 1e-13, "n={n} inversa={inversa} err={err}");
+            }
+            plan.transformar(&x, &mut y, false);
+            plan.transformar(&y, &mut v, true);
+            v.iter_mut().for_each(|z| *z = z.escala(1.0 / n as f64));
+            assert!(error(&v, &x) < 1e-13, "n={n}: ida y vuelta {}", error(&v, &x));
+        }
+    }
+
+    #[test]
+    fn fft_2d_igual_que_la_dft_doble() {
+        let mut s = 11u64;
+        for (w, h) in [(6, 5), (7, 4), (1, 3), (12, 11)] {
+            let x = complejos(w * h, &mut s);
+            for inversa in [false, true] {
+                let mut y = x.clone();
+                fft_2d(&mut y, w, h, inversa);
+                let sg = if inversa { 2.0 } else { -2.0 } * std::f64::consts::PI;
+                let r: Vec<Complejo> = (0..w * h)
+                    .map(|k| {
+                        let (u, v) = ((k % w) as f64, (k / w) as f64);
+                        x.iter().enumerate().fold(Complejo::default(), |acc, (j, z)| {
+                            let (c, f) = ((j % w) as f64, (j / w) as f64);
+                            acc + *z * polar(sg * (u * c / w as f64 + v * f / h as f64))
+                        })
+                    })
+                    .collect();
+                assert!(error(&y, &r) < 1e-12, "{w}x{h} inversa={inversa}");
+            }
+        }
+    }
+
+    #[test]
+    fn tam_dft_como_get_optimal_dft_size() {
+        // Apuntados de `cv2.getOptimalDFTSize`.
+        assert_eq!([1, 17, 31, 97, 108, 192, 270, 481].map(tam_dft_optimo), [1, 18, 32, 100, 108, 192, 270, 486]);
+    }
+
+    /// `cv2.createHanningWindow` (OpenCV 4.13), bit a bit.
+    #[test]
+    fn hann_como_cv2() {
+        let v = ventana_hann(7, 5);
+        let esperado: [u32; 35] = [
+            0, 0, 0, 0, 0, 0, 0, 0, 0x3eb504f3, 0x3f1cc471, 0x3f3504f3, 0x3f1cc471, 0x3eb504f3, 0, 0, 0x3f000000,
+            0x3f5db3d7, 0x3f800000, 0x3f5db3d7, 0x3f000000, 0, 0, 0x3eb504f3, 0x3f1cc471, 0x3f3504f3, 0x3f1cc471,
+            0x3eb504f3, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        assert_eq!(v.iter().map(|f| f.to_bits()).collect::<Vec<_>>(), esperado);
+        let v = ventana_hann(192, 108);
+        for (y, x, bits) in [(1, 1, 972891468u32), (54, 96, 1065350841), (10, 150, 1043925875), (107, 191, 0), (0, 50, 0)] {
+            assert_eq!(v[y * 192 + x].to_bits(), bits, "({y}, {x})");
+        }
+        // 2×2: `cos(2π) ≠ 1` exacto, como en OpenCV.
+        assert_eq!(ventana_hann(2, 2).len(), 4);
+    }
+
+    /// Como `cv2.createHanningWindow((1, 5), ..)`, que falla con `winSize.width > 1`.
+    #[test]
+    #[should_panic(expected = "2×2")]
+    fn hann_de_ancho_1_falla() {
+        ventana_hann(1, 5);
+    }
+
+    fn textura(w: usize, h: usize, s: &mut u64) -> Vec<f32> {
+        (0..w * h).map(|_| (azar(s) * 256.0).floor() as f32).collect()
+    }
+
+    #[test]
+    fn fase_correlacion_da_el_desplazamiento() {
+        let mut s = 3u64;
+        for (w, h, dx, dy) in [(192usize, 108usize, -5i64, 3i64), (192, 108, 17, -9), (30, 18, 2, 1), (64, 36, 0, 0), (45, 27, -3, -4)] {
+            let a = textura(w, h, &mut s);
+            // `b` es `a` desplazada en círculo (dx, dy): la fase lo da exacto.
+            let b: Vec<f32> = (0..w * h)
+                .map(|i| {
+                    let (x, y) = ((i % w) as i64, (i / w) as i64);
+                    let (xo, yo) = ((x - dx).rem_euclid(w as i64) as usize, (y - dy).rem_euclid(h as i64) as usize);
+                    a[yo * w + xo]
+                })
+                .collect();
+            let ((x, y), r) = fase_correlacion(&a, &b, w, h, None);
+            // En un eje impar OpenCV da medio píxel de más: `fftShift` lleva el
+            // origen a `n/2` entero y el centro que resta es `n/2.0`
+            // (`cv2.phaseCorrelate` da (-2.5, -3.5) en el caso 45×27).
+            let (ex, ey) = (dx as f64 + (w % 2) as f64 / 2.0, dy as f64 + (h % 2) as f64 / 2.0);
+            assert!((x - ex).abs() < 1e-6 && (y - ey).abs() < 1e-6, "{w}x{h}: ({x}, {y}) en vez de ({ex}, {ey})");
+            assert!((r - 1.0).abs() < 1e-6, "{w}x{h}: respuesta {r}");
+            // Una ventana de unos no cambia nada.
+            let unos = vec![1.0f32; w * h];
+            assert_eq!(fase_correlacion(&a, &b, w, h, Some(&unos)), ((x, y), r));
+        }
+        // Dos imágenes sin relación: respuesta baja.
+        let (a, b) = (textura(192, 108, &mut s), textura(192, 108, &mut s));
+        let (_, r) = fase_correlacion(&a, &b, 192, 108, None);
+        assert!(r < 0.05, "respuesta {r}");
+    }
+
+    /// Tolerancia frente a `cv2.phaseCorrelate` (S8: la DFT de OpenCV va en
+    /// `float`, esta en `f64`). `LR_FASE_OPENCV` es un JSON `[{"w", "h", "a":
+    /// hex, "b": hex, "ventana": bool, "x", "y", "r", "hann": [f32]}]` con
+    /// imágenes de 8 bits; `hann` es `createHanningWindow((w, h), CV_32F)`.
+    #[test]
+    fn fase_correlacion_como_cv2() {
+        let Ok(ruta) = std::env::var("LR_FASE_OPENCV") else { return };
+        let casos: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(ruta).unwrap()).unwrap();
+        let (mut peor_d, mut peor_r, mut hann_distintos) = (0.0f64, 0.0f64, 0usize);
+        for c in &casos {
+            let (w, h) = (c["w"].as_u64().unwrap() as usize, c["h"].as_u64().unwrap() as usize);
+            let hann = ventana_hann(w, h);
+            let cv2: Vec<f32> = c["hann"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
+            hann_distintos += hann.iter().zip(&cv2).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
+            let img = |k: &str| -> Vec<f32> { hex(c[k].as_str().unwrap()).iter().map(|&v| v as f32).collect() };
+            let (a, b) = (img("a"), img("b"));
+            let ventana = c["ventana"].as_bool().unwrap().then_some(&hann[..]);
+            let t = std::time::Instant::now();
+            let ((x, y), r) = fase_correlacion(&a, &b, w, h, ventana);
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            let d = (x - c["x"].as_f64().unwrap()).abs().max((y - c["y"].as_f64().unwrap()).abs());
+            println!("{w}x{h} ventana={}: ({x:.4}, {y:.4}) r={r:.5}, dif {d:e} px / {:e}, {ms:.2} ms", ventana.is_some(), (r - c["r"].as_f64().unwrap()).abs());
+            peor_d = peor_d.max(d);
+            peor_r = peor_r.max((r - c["r"].as_f64().unwrap()).abs());
+        }
+        println!("{} casos: desplazamiento peor {peor_d:e} px, respuesta peor {peor_r:e}, hann distintos {hann_distintos}", casos.len());
+        assert!(peor_d < 1e-3 && peor_r < 1e-4);
+        assert_eq!(hann_distintos, 0);
+    }
 }

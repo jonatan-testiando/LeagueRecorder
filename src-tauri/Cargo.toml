@@ -53,6 +53,12 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # Iconos de los rivales en hud.rs (cv::leer_png). Ya venía en el árbol por Tauri:
 # no descarga nada nuevo.
 png = "0.17"
+# Inferencia de los .onnx (minimapa, cursor) sin Python. `load-dynamic`: ort no
+# enlaza ni descarga nada al compilar; carga en tiempo de ejecucion la
+# onnxruntime.dll oficial de Microsoft que trae scripts/fetch-onnxruntime.ps1
+# (version y SHA256 fijados) y que viaja junto al .exe. `api-30`: la DLL fijada
+# es la 1.30, la misma que el onnxruntime de python_scripts/requirements.txt.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "api-30"] }
 
 # Solo para pruebas: el corpus de partidas se guarda comprimido y los ajustes
 # (percentiles por rol, pesos de objetivos) se recalculan desde ahi. No viaja en

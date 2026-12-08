@@ -42,6 +42,7 @@
     },
     "resources": {
       "bin/ffmpeg.exe": "bin/ffmpeg.exe",
+      "bin/onnxruntime.dll": "bin/onnxruntime.dll",
       "python-runtime": "python-runtime",
       "obs-runtime": "obs-runtime",
       "../python_scripts/analyzer.py": "python_scripts/analyzer.py",

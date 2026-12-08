@@ -46,6 +46,7 @@ mod lcu;
 mod minimap;
 mod muertes;
 mod obs_client;
+mod onnx;
 mod occupancy;
 mod overlay;
 mod pressure;

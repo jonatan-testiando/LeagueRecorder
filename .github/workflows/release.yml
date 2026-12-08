@@ -52,6 +52,12 @@ jobs:
           $ffmpeg_exe = Get-ChildItem -Path "ffmpeg-extracted" -Filter "ffmpeg.exe" -Recurse | Select-Object -First 1
           Copy-Item -Path $ffmpeg_exe.FullName -Destination "src-tauri/bin/ffmpeg.exe"
 
+      # onnxruntime.dll oficial de Microsoft, versión y SHA256 fijados en el script. El crate
+      # `ort` la carga en tiempo de ejecución (load-dynamic): no se descarga nada al compilar.
+      - name: Download ONNX Runtime
+        shell: pwsh
+        run: ./scripts/fetch-onnxruntime.ps1
+
       - name: Build embedded Python runtime (VOD analyzer)
         shell: pwsh
         run: ./python_scripts/setup_runtime.ps1

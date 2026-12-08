@@ -14,6 +14,7 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - S8 (T5 full): user chose "Todo, hasta sacar Python del instalador": port barras, hud_vida, minimap_positions (ort), camera_snaps, yolo_backend, analyzer; then drop python-runtime from tauri.conf.json and release.yml. Each port proven by byte-identical JSON vs the Python script on the same input, like the T5a pilot — EXCEPT where Python's own output depends on the machine (float BLAS/argsort ties, e.g. hud_vida icon scores): there parity means identical decisions (same readings, same effects with the same names when the best score is unique) and scores within 1e-4; do not emulate OpenBLAS/NumPy internals. PNG decoding uses the `png` crate already present in Cargo.lock via Tauri (no new download), not a hand-written decoder.
 - S9 (T6): user chose "Agregar telemetría opcional" — anonymous screen-open counter, with the user's consent, to decide which features to trim.
 - S10 (T7): user chose "Releases semanales + canal beta".
+- S11 (ONNX in Rust): user chose "ort con onnxruntime.dll empaquetada": pin an official Microsoft ONNX Runtime release, verify its SHA256 in CI (like FFmpeg), ship the DLL next to the .exe; `ort` loads it dynamically (no build-time download from third-party CDNs).
 - S3 (order): "Mi orden sugerido: 5 → 2 → 3 → 1 → 4 → 6" — user: "me gusta el orden".
 
 ## Tasks
@@ -28,6 +29,7 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - T5b [S8] worker — barras.py → Rust; shared OpenCV-exact helpers moved to src-tauri/src/cv.rs; JSON byte-identical on 4 videos; cargo test 415 passed. Release speed: Rust 12.5 s vs Python 9.7 s on 130 frames 1440p (slower). commit: feat(barras)
 - T5p [S8] worker — speed: barras 1.7 s vs Python 9.6 s (testsrc2) and 5.0 vs 24.2 s (realistic ffv1), oleadas 4.2 vs 5.1 s; JSON cmp-identical; adds threads (reader thread + scoped threads), Risk: item 4. commit: perf(cv)
 - T5c [S8] worker+parent — hud_vida.py → Rust; png crate (0.17.16, already in lock via Tauri) instead of hand-written decoder; f64 dot instead of OpenBLAS emulation; verify: JSON byte-identical on 7 videos + 5 edge cases, scores within 7e-7, Rust faster (7.6 vs 8.0 s, 0.62 vs 0.92 s); cargo test 431 passed. Risk: item 5 (new direct dependency, locked version). commit: feat(hud)
+- T5d [S11] worker — ort =2.0.0-rc.15 (load-dynamic, api-30) + onnxruntime-win-x64-1.30.0 (SHA256 C6BA983B…0BA949) via scripts/fetch-onnxruntime.ps1; release.yml step; tauri.conf.json resource; src-tauri/src/onnx.rs; both models bit-identical to Python onnxruntime; cargo test 433 passed. Risk: item 5. commit: build(onnx)
 - T5 [S8] later — remaining scripts: barras, hud_vida, minimap_positions (ort), camera_snaps, yolo_backend, analyzer. Explorer estimate 4-7 weeks total; Python can only leave the installer once all are ported.
 - T6 [S3] later — trim features / real-match regression corpus.
 - T7 [S3] later — release cadence + beta channel.
@@ -44,3 +46,4 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - L8 (user): Python → Rust: "Todo, hasta sacar Python del instalador"; features: "Agregar telemetría opcional"; releases: "Releases semanales + canal beta".
 - L9: T5p verify (independent, item 4): no blockers; native review due but blocked by the same reviewer-model config as T3.
 - L10: T5c first pass reproduced OpenBLAS/AVX2 arithmetic and a hand-written PNG+inflate decoder to get bit parity (+1300 lines in cv.rs). Parent judged it unmaintainable and CPU-specific; spec S8 amended (tolerance parity, `png` crate from the existing lock).
+- L11 (user): ONNX: "ort con onnxruntime.dll empaquetada".

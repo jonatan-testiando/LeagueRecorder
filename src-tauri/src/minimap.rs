@@ -2,7 +2,8 @@
 //!
 //! La API de Riot da **una posición por minuto**. Esto da **dos por segundo**,
 //! detectadas con un modelo entrenado sobre el propio minimapa
-//! (`python_scripts/minimap_positions.py`). Es la única fuente que puede decir
+//! (`models/minimap_icons.onnx`, ver [`leer_video`]; antes lo hacía
+//! `python_scripts/minimap_positions.py`). Es la única fuente que puede decir
 //! qué pasó *entre* minutos, y por eso arregla lo que quedaba cojo: la duración
 //! de los tramos de presión, que sin esto era sólo una cota inferior.
 //!
@@ -35,8 +36,7 @@ pub struct Sample {
     pub icons: Vec<Icon>,
     /// Recuadro de la cámara `[x_min, y_min, x_max, y_max]` en coordenadas de
     /// juego, si el detector lo encontró. Sólo en ficheros medidos desde el
-    /// 2026-10-07 (`camera: 1` en la cabecera); ver `camara_de` en
-    /// `minimap_positions.py`.
+    /// 2026-10-07 (`camera: 1` en la cabecera); ver [`camara_de`].
     #[serde(default)]
     pub cam: Option<[f64; 4]>,
 }
@@ -636,6 +636,673 @@ impl Positions {
 }
 
 
+// ------------------------------------------------------------ el detector
+//
+// Lo que hacía `python_scripts/minimap_positions.py`, con la misma aritmética:
+// el mismo ffmpeg y los mismos fotogramas, el mismo modelo ONNX (ahora con
+// `ort`, ver `crate::onnx`) con la misma entrada, el mismo NMS, el mismo aro y
+// el mismo recuadro de la cámara, y el mismo JSON byte a byte. Lo de OpenCV
+// sale de `crate::cv`.
+//
+// El script caía a `ultralytics` (torch) si el modelo no era `.onnx`; eso sólo
+// existía en la máquina de desarrollo y la app siempre le pasaba el `.onnx`,
+// así que no se porta. Tampoco `--sin-reanudar` ni `--fps`/`--conf`, que la
+// app nunca pasaba.
+
+/// Lado del mapa en unidades de juego: las coordenadas del recorte se escalan
+/// a esto.
+const MAPA: f64 = 14870.0;
+/// Lado de la entrada del modelo. Fijo porque se exportó sin ejes espaciales
+/// dinámicos.
+const IMGSZ: usize = 416;
+/// Muestras por segundo de vídeo.
+const FPS: f64 = 2.0;
+/// Confianza mínima de una detección.
+const CONF: f32 = 0.25;
+/// Solape a partir del cual dos detecciones son el mismo icono (como
+/// `ultralytics`).
+const IOU_MAX: f32 = 0.7;
+/// Fotogramas por pasada del modelo.
+const LOTE: usize = 32;
+/// Muestras entre volcados del fichero parcial.
+const PARCIAL_CADA: usize = 200;
+
+// `equipo_de` y `camara_de` se ajustaron con el minimapa a escala 3 (el de la
+// máquina de desarrollo), en vídeos de 1080p (recorte de 378 px de alto) y de
+// 1440p (504 px). En los dos dan lo mismo: 98-99 % de iconos con equipo y
+// 95-97 % de muestras con cámara en las 26 partidas. Un minimapa más pequeño
+// tenía dos píxeles fijos que dejaban de valer: el radio del aro y el umbral
+// de blanco. Ahora salen de la escala, y a escala 3 dan lo de siempre (medido
+// reduciendo 600 recortes reales de 10 partidas al tamaño de cada escala).
+const ALTO_AJUSTE: (f64, f64) = (378.0, 504.0);
+const RADIO_ARO: f64 = 9.0;
+/// Lado del minimapa a escala 2 respecto a escala 3 (469 / 563 px en 1440p).
+const ESCALA_2: f64 = 0.833;
+
+/// `round(v, d)` de Python: redondeo decimal exacto, al par en el empate.
+fn redondear(v: f64, d: usize) -> f64 {
+    format!("{v:.d$}").parse().unwrap_or(v)
+}
+
+/// `repr` de un `float` de Python, que es como lo escribe `json.dump`. Igual
+/// que el de `crate::hud`.
+fn json_float(v: f64) -> String {
+    if v.is_nan() {
+        return "NaN".into();
+    }
+    if v.is_infinite() {
+        return if v > 0.0 { "Infinity".into() } else { "-Infinity".into() };
+    }
+    let e = format!("{:e}", v.abs());
+    let (mantisa, exp) = e.split_once('e').unwrap_or((&e, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    let digitos: String = mantisa.chars().filter(|c| *c != '.').collect();
+    let signo = if v.is_sign_negative() { "-" } else { "" };
+    if (-4..16).contains(&exp) {
+        let (ent, frac) = if exp >= 0 {
+            let p = exp as usize + 1;
+            let ent = if digitos.len() >= p { digitos[..p].to_string() } else { format!("{digitos:0<p$}") };
+            (ent, digitos.get(p..).unwrap_or("").to_string())
+        } else {
+            ("0".to_string(), format!("{}{digitos}", "0".repeat((-exp - 1) as usize)))
+        };
+        format!("{signo}{ent}.{}", if frac.is_empty() { "0" } else { &frac })
+    } else {
+        let m = if digitos.len() > 1 { format!("{}.{}", &digitos[..1], &digitos[1..]) } else { digitos };
+        format!("{signo}{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+    }
+}
+
+/// Lado del minimapa respecto al de escala 3, sacado del recorte.
+///
+/// El marco escala con el lado (`camera_input::minimapa_rect`), así que el
+/// alto del recorte en fracción de pantalla es proporcional al lado. Con el
+/// recorte fijo sale 1 exacto; se redondea para que el de una partida nueva a
+/// escala 3, que difiere en el último bit, también.
+fn escala_minimapa(r: Rect) -> f64 {
+    redondear((r.3 - r.2) / (RECT_FIJO.3 - RECT_FIJO.2), 6)
+}
+
+/// Radio al que se muestrea el aro en un recorte de `alto` píxeles.
+///
+/// El aro mide un 1,7 % del alto del recorte. Los 9 px de siempre crecen con
+/// el minimapa (`escala`): con 9 px fijos a escala 1 el equipo se EQUIVOCABA,
+/// porque a esa distancia ya se muestrea el río o el fondo. Se acota a la
+/// proporción radio/alto que se ajustó (9 px en 378 y en 504): en 4K, 9 px
+/// caerían dentro del retrato.
+fn radio_aro(alto: usize, escala: f64) -> f64 {
+    let alto = alto as f64;
+    (RADIO_ARO * escala).max(RADIO_ARO * alto / ALTO_AJUSTE.1).min(RADIO_ARO * alto / ALTO_AJUSTE.0)
+}
+
+/// `(cos, sin)` de 0°, 12°, … 348°, con los radianes como `np.radians`
+/// (`ángulo · (π/180)`).
+fn giro() -> &'static [(f64, f64); 30] {
+    static G: std::sync::OnceLock<[(f64, f64); 30]> = std::sync::OnceLock::new();
+    G.get_or_init(|| {
+        std::array::from_fn(|k| {
+            let a = (12 * k) as f64 * (std::f64::consts::PI / 180.0);
+            (a.cos(), a.sin())
+        })
+    })
+}
+
+/// teamId (100/200) según el aro del icono centrado en `(cx, cy)`, o `None`
+/// si no está claro.
+///
+/// En el minimapa el aro azul es SIEMPRE tu equipo y el rojo el rival, juegues
+/// en el lado que juegues. Se muestrea el anillo y no el centro: el interior
+/// es el retrato del campeón y su color no dice nada del bando. Las dos
+/// vueltas de fuera crecen con el radio.
+fn equipo_de(fr: &[u8], ancho: usize, alto: usize, (cx, cy): (f64, f64), mi_equipo: i32, radio: f64) -> Option<i32> {
+    let paso = radio / RADIO_ARO; // 1 px a escala 3
+    let (mut azul, mut rojo) = (0, 0);
+    for r in [radio, radio + paso, radio + 2.0 * paso] {
+        for &(c, s) in giro() {
+            // `int()` de Python: hacia el cero.
+            let (x, y) = ((cx + r * c) as i64, (cy + r * s) as i64);
+            if !(0 <= x && x < ancho as i64 && 0 <= y && y < alto as i64) {
+                continue;
+            }
+            let [h, s, v] = crate::cv::hsv_en(fr, y as usize * ancho + x as usize);
+            if s < 90 || v < 70 {
+                continue;
+            }
+            if (85..=125).contains(&h) {
+                azul += 1;
+            } else if h <= 12 || h >= 165 {
+                rojo += 1;
+            }
+        }
+    }
+    if azul + rojo < 4 {
+        return None;
+    }
+    let rival = if mi_equipo == 100 { 200 } else { 100 };
+    Some(if azul > rojo { mi_equipo } else { rival })
+}
+
+/// Lo que cuenta como blanco del recuadro de la cámara: (V mínimo, S máximo).
+///
+/// A escala 3, (190, 50) como siempre. El trazo es de 1-2 px y en un minimapa
+/// más pequeño se mezcla con el fondo; medido a escala 1, con (165, 65) la
+/// cámara sale en el 99 % de las muestras que la tienen a escala 3. Entre
+/// escala 3 y 2 se interpola.
+fn umbral_blanco(escala: f64) -> (f64, f64) {
+    let t = ((1.0 - escala) / (1.0 - ESCALA_2)).max(0.0).min(1.0);
+    (190.0 - 25.0 * t, 50.0 + 15.0 * t)
+}
+
+/// El recuadro blanco de la cámara: `(x0, y0, x1, y1)` en píxeles del recorte.
+///
+/// Es la pista más fuerte de cuál de los iconos aliados eres TÚ (ver
+/// `PESO_CAMARA`). El recuadro es un trazo de 1-2 px: se buscan líneas LARGAS
+/// horizontales y verticales (los números de los temporizadores son trazos
+/// cortos y la apertura los borra) y, de lo que quede, un MARCO —blanco en el
+/// borde, vacío dentro— de un tamaño razonable. Junto al borde del mapa sale
+/// cortado y se devuelve tal cual: [`Positions::centros_de_camara`] reconstruye
+/// el centro. `None` si no se encuentra.
+fn camara_de(fr: &[u8], ancho: usize, alto: usize, escala: f64) -> Option<(i64, i64, i64, i64)> {
+    let (vmin, smax) = umbral_blanco(escala);
+    // `cv2.inRange` pasa los límites a enteros con `cvRound` (al par).
+    let a_u8 = |v: f64| v.round_ties_even().clamp(0.0, 255.0) as u8;
+    let rango = ([0, 0, a_u8(vmin)], [180, a_u8(smax), 255]);
+    let blanco: Vec<bool> =
+        fr.chunks_exact(3).map(|p| crate::cv::en_rango(crate::cv::bgr_a_hsv(p[0], p[1], p[2]), rango)).collect();
+    let lh = crate::cv::apertura(&blanco, ancho, alto, (ancho / 10).max(10), 1);
+    let lv = crate::cv::apertura(&blanco, ancho, alto, 1, (alto / 14).max(8));
+    let o: Vec<bool> = lh.iter().zip(&lv).map(|(a, b)| *a || *b).collect();
+    let lineas = crate::cv::dilatacion(&o, ancho, alto, 3, 3);
+    let (fa, fh) = (ancho as f64, alto as f64);
+    let mut mejor: Option<crate::cv::Caja> = None;
+    for (x, y, w, h) in crate::cv::contornos_externos(&lineas, ancho, alto) {
+        let (wf, hf) = (w as f64, h as f64);
+        if !(0.10 * fa <= wf && wf <= 0.6 * fa && 0.06 * fh <= hf && hf <= 0.5 * fh) {
+            continue;
+        }
+        // `lineas[y+3:y+h-3, x+3:x+w-3].mean() / 255`, con el corte de Python.
+        let (ys, xs) = ((y + 3) as usize..(y + h - 3).max(y + 3) as usize, (x + 3) as usize..(x + w - 3).max(x + 3) as usize);
+        let n = ys.len() * xs.len();
+        if n > 0 {
+            let llenos = ys.flat_map(|yy| lineas[yy * ancho + xs.start..yy * ancho + xs.end].iter()).filter(|b| **b).count();
+            if 255.0 * llenos as f64 / n as f64 / 255.0 > 0.35 {
+                continue; // no es un marco: es una mancha blanca
+            }
+        }
+        if mejor.is_none_or(|m| w * h > m.2 * m.3) {
+            mejor = Some((x, y, w, h));
+        }
+    }
+    let (x, y, w, h) = mejor?;
+    Some((x as i64, y as i64, (x + w) as i64, (y + h) as i64))
+}
+
+/// Dónde va el recorte dentro de la entrada cuadrada del modelo.
+///
+/// Se respeta la proporción del recorte (unos 400×378) en vez de estirarlo a
+/// un cuadrado: el modelo se entrenó con la entrada acolchada (gris 114), y
+/// estirar deforma los iconos justo en el eje en que se distinguen del fondo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Lienzo {
+    esc: f64,
+    nw: usize,
+    nh: usize,
+    px: usize,
+    py: usize,
+}
+
+fn lienzo(ancho: usize, alto: usize) -> Lienzo {
+    let lado = IMGSZ as f64;
+    let esc = (lado / ancho as f64).min(lado / alto as f64);
+    let nw = (ancho as f64 * esc).round_ties_even() as usize;
+    let nh = (alto as f64 * esc).round_ties_even() as usize;
+    Lienzo { esc, nw, nh, px: IMGSZ.saturating_sub(nw) / 2, py: IMGSZ.saturating_sub(nh) / 2 }
+}
+
+/// La entrada del modelo para un fotograma BGR `ancho × alto`, en `out`
+/// (`3 × IMGSZ × IMGSZ`, RGB, planos): el recorte reducido con
+/// `INTER_LINEAR` sobre el gris 114, cada byte entre 255 en `float`.
+fn preparar(fr: &[u8], ancho: usize, alto: usize, lz: &Lienzo, out: &mut [f32]) {
+    let r = crate::cv::resize_lineal(fr, ancho, alto, 3, lz.nw, lz.nh);
+    let plano = IMGSZ * IMGSZ;
+    for y in 0..IMGSZ {
+        for x in 0..IMGSZ {
+            let dentro = (lz.py..lz.py + lz.nh).contains(&y) && (lz.px..lz.px + lz.nw).contains(&x);
+            let bgr = if dentro {
+                let i = 3 * ((y - lz.py) * lz.nw + (x - lz.px));
+                [r[i], r[i + 1], r[i + 2]]
+            } else {
+                [114; 3]
+            };
+            let i = y * IMGSZ + x;
+            for c in 0..3 {
+                out[c * plano + i] = bgr[2 - c] as f32 / 255.0;
+            }
+        }
+    }
+}
+
+/// Quita detecciones repetidas del mismo icono, como `ultralytics`: de mayor a
+/// menor confianza, fuera las que solapan más de [`IOU_MAX`] con una ya
+/// guardada. Todo en `float`, como en numpy.
+///
+/// La versión anterior fusionaba por distancia entre centros (12 px, ~450
+/// unidades) y borraba campeones de verdad en las peleas.
+///
+/// `cajas`: cx, cy, ancho, alto, confianza. Con dos confianzas iguales va antes
+/// la primera; `np.argsort` no promete orden en el empate (y depende de la CPU).
+fn nms(cajas: &[[f32; 5]]) -> Vec<(f32, f32)> {
+    let mut orden: Vec<usize> = (0..cajas.len()).collect();
+    orden.sort_by(|&a, &b| cajas[b][4].total_cmp(&cajas[a][4]));
+    let lim: Vec<[f32; 5]> = cajas
+        .iter()
+        .map(|c| {
+            let (x1, y1, x2, y2) = (c[0] - c[2] / 2.0, c[1] - c[3] / 2.0, c[0] + c[2] / 2.0, c[1] + c[3] / 2.0);
+            [x1, y1, x2, y2, (x2 - x1) * (y2 - y1)]
+        })
+        .collect();
+    let mut guardados = Vec::new();
+    while let Some((&i, resto)) = orden.split_first() {
+        guardados.push(i);
+        let a = lim[i];
+        orden = resto
+            .iter()
+            .copied()
+            .filter(|&j| {
+                let b = lim[j];
+                let ancho = (a[2].min(b[2]) - a[0].max(b[0])).max(0.0);
+                let alto = (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+                let inter = ancho * alto;
+                inter / (a[4] + b[4] - inter + 1e-9) <= IOU_MAX
+            })
+            .collect();
+    }
+    guardados.into_iter().map(|i| (cajas[i][0], cajas[i][1])).collect()
+}
+
+/// Centros `(cx, cy)` en píxeles del recorte de las detecciones de una imagen
+/// del lote, de la salida del modelo (YOLOv8: `(lote, 4 + clases, cajas)`; con
+/// una clase, la fila 4 es la confianza). Se deshace el acolchado en `float`.
+fn detecciones(salida: &crate::onnx::Tensor, k: usize, lz: &Lienzo) -> Vec<(f32, f32)> {
+    let (forma, datos) = salida;
+    let (filas, n) = (forma[1], forma[2]);
+    let pred = &datos[k * filas * n..(k + 1) * filas * n];
+    let esc = lz.esc as f32;
+    let (px, py) = (lz.px as f32, lz.py as f32);
+    let cajas: Vec<[f32; 5]> = (0..n)
+        .filter(|&j| pred[4 * n + j] >= CONF)
+        .map(|j| [(pred[j] - px) / esc, (pred[n + j] - py) / esc, pred[2 * n + j] / esc, pred[3 * n + j] / esc, pred[4 * n + j]])
+        .collect();
+    nms(&cajas)
+}
+
+/// Lo que va antes de las muestras en `minimap_positions.json`.
+struct Cabecera {
+    video_offset: f64,
+    yo: i32,
+    mi_equipo: i32,
+    rect: Rect,
+}
+
+impl Cabecera {
+    /// El fichero entero como lo escribe `json.dump` (con `", "` y `": "`).
+    fn json(&self, muestras: &[Sample]) -> String {
+        use std::fmt::Write;
+        let r = self.rect;
+        let mut o = format!(
+            "{{\"fps\": {}, \"video_offset\": {}, \"self_participant_id\": {}, \"self_team_id\": {}, \"team_from\": \"ally_ring\", \"camera\": 1, \"rect\": [{}, {}, {}, {}], \"samples\": [",
+            json_float(FPS),
+            json_float(self.video_offset),
+            self.yo,
+            self.mi_equipo,
+            json_float(r.0),
+            json_float(r.1),
+            json_float(r.2),
+            json_float(r.3),
+        );
+        for (k, s) in muestras.iter().enumerate() {
+            if k > 0 {
+                o.push_str(", ");
+            }
+            let _ = write!(o, "{{\"t\": {}, \"icons\": [", json_float(s.t));
+            for (q, i) in s.icons.iter().enumerate() {
+                let team = i.team.map_or("null".to_string(), |t| t.to_string());
+                let sep = if q > 0 { ", " } else { "" };
+                let _ = write!(o, "{sep}{{\"x\": {}, \"y\": {}, \"team\": {team}}}", json_float(i.x), json_float(i.y));
+            }
+            o.push(']');
+            if let Some(c) = s.cam {
+                let _ = write!(o, ", \"cam\": [{}, {}, {}, {}]", c[0] as i64, c[1] as i64, c[2] as i64, c[3] as i64);
+            }
+            o.push('}');
+        }
+        o.push_str("]}");
+        o
+    }
+
+    /// ¿Habla el parcial `j` del mismo vídeo y con los mismos parámetros? Con
+    /// la igualdad de Python: `2 == 2.0`. Los de antes de `rect` se midieron
+    /// con el recorte fijo.
+    fn coincide(&self, j: &serde_json::Map<String, serde_json::Value>) -> bool {
+        let num = |k: &str, v: f64| j.get(k).and_then(|x| x.as_f64()) == Some(v);
+        let r = self.rect;
+        let rect = match j.get("rect") {
+            None => r == RECT_FIJO,
+            Some(v) => v.as_array().is_some_and(|a| {
+                a.len() == 4 && a.iter().zip([r.0, r.1, r.2, r.3]).all(|(x, y)| x.as_f64() == Some(y))
+            }),
+        };
+        num("fps", FPS)
+            && num("video_offset", self.video_offset)
+            && num("self_participant_id", self.yo as f64)
+            && num("self_team_id", self.mi_equipo as f64)
+            && j.get("team_from").and_then(|v| v.as_str()) == Some("ally_ring")
+            && num("camera", 1.0)
+            && rect
+    }
+}
+
+/// Muestras ya calculadas en una pasada anterior, si sirven.
+///
+/// El trabajo son minutos de vídeo entero; sin esto, cerrar la app a mitad lo
+/// tiraba TODO. Se comprueba que el parcial hable del mismo vídeo y con los
+/// mismos parámetros: si no, se ignora en vez de mezclar dos análisis. Uno
+/// con muestras que no se entienden también (el script las habría copiado tal
+/// cual, pero sólo él y esto escriben ese fichero).
+fn reanudar(parcial: &Path, cab: &Cabecera) -> Vec<Sample> {
+    let Some(serde_json::Value::Object(j)) =
+        std::fs::read_to_string(parcial).ok().and_then(|r| serde_json::from_str(&r).ok())
+    else {
+        return Vec::new();
+    };
+    if !cab.coincide(&j) {
+        return Vec::new();
+    }
+    match j.get("samples") {
+        Some(v @ serde_json::Value::Array(_)) => serde_json::from_value(v.clone()).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// Escribe de forma atómica: primero al lado (`.tmp`), luego se reemplaza.
+/// Si la app se cierra durante el volcado, o está el de antes o el nuevo.
+fn volcar(ruta: &Path, texto: &str) -> Result<(), String> {
+    let mut tmp = ruta.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    std::fs::write(&tmp, texto).map_err(|e| format!("escribiendo {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, ruta).map_err(|e| format!("escribiendo {}: {e}", ruta.display()))
+}
+
+/// `-hwaccel d3d11va` para AV1 (lo que graba libobs), CPU para el resto.
+///
+/// Medido sobre 60 s de un AV1 1440p60 con el mismo recorte y 2 fps: CPU
+/// 41,5 s, d3d11va 9,1 s. En H.264 NO: la copia GPU→CPU de cada fotograma se
+/// come la ventaja. `VOD_MINIMAP_HWACCEL=off` lo quita y otro valor lo fuerza.
+/// Igual que el de `crate::hud`.
+fn decodificacion_por_gpu(ffmpeg: &str, video: &str) -> Vec<String> {
+    let forzado = std::env::var("VOD_MINIMAP_HWACCEL").unwrap_or_default().trim().to_lowercase();
+    if forzado == "off" {
+        return Vec::new();
+    }
+    let mut cmd = std::process::Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-i", video]);
+    let Ok(info) = crate::proc::hide_console(&mut cmd).output() else { return Vec::new() };
+    if !forzado.is_empty() {
+        return vec!["-hwaccel".into(), forzado];
+    }
+    if String::from_utf8_lossy(&info.stderr).contains("Video: av1") {
+        vec!["-hwaccel".into(), "d3d11va".into()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Qué leer y adónde escribirlo: lo que se le pasaba al script.
+pub(crate) struct Lectura<'a> {
+    pub ffmpeg: &'a str,
+    pub video: &'a str,
+    /// `minimap_positions.json`; el parcial va al lado (`.part`).
+    pub salida: &'a Path,
+    pub ancho: i64,
+    pub alto: i64,
+    /// Segundos de vídeo, para el progreso.
+    pub duracion: Option<f64>,
+    /// Recorte del minimapa; si no vale, [`RECT_FIJO`].
+    pub rect: Rect,
+    pub video_offset: f64,
+    /// Tu participantId (1-10).
+    pub yo: i32,
+    /// Tu teamId: el aro azul es este.
+    pub mi_equipo: i32,
+}
+
+#[derive(Debug)]
+pub(crate) enum FalloLectura {
+    /// No se pudo lanzar ffmpeg.
+    Lanzar(std::io::Error),
+    /// ffmpeg falló (lo hecho queda en el parcial), el modelo falló o no se
+    /// pudo escribir el resultado.
+    Leer(String),
+    /// Se pidió parar. Lo ya volcado se queda en el parcial.
+    Parada,
+}
+
+/// Lo leído: muestras, iconos y cuántos con equipo.
+#[derive(Debug)]
+pub(crate) struct Resumen {
+    pub muestras: usize,
+    pub iconos: usize,
+    pub con_equipo: usize,
+}
+
+/// La geometría de una pasada, la misma para todos los fotogramas.
+struct Geometria {
+    ancho: usize,
+    alto: usize,
+    lienzo: Lienzo,
+    escala: f64,
+    radio: f64,
+    mi_equipo: i32,
+}
+
+/// Las muestras de un lote de fotogramas: el modelo sobre todos a la vez y,
+/// por fotograma, el aro de cada icono y la cámara.
+fn procesar_lote(
+    lote: &[Vec<u8>],
+    tiempos: &[f64],
+    g: &Geometria,
+    modelo: &mut crate::onnx::Modelo,
+) -> Result<Vec<Sample>, String> {
+    let por_imagen = 3 * IMGSZ * IMGSZ;
+    let mut tensor = vec![0f32; lote.len() * por_imagen];
+    let mut camaras = vec![None; lote.len()];
+    // La entrada y la cámara de cada fotograma no dependen de las demás: se
+    // reparten entre hilos. El modelo ya usa todos los núcleos por su cuenta.
+    let hilos = std::thread::available_parallelism().map_or(1, |h| h.get()).clamp(1, 8);
+    let por = lote.len().div_ceil(hilos).max(1);
+    std::thread::scope(|s| {
+        for ((fr, t), c) in lote.chunks(por).zip(tensor.chunks_mut(por * por_imagen)).zip(camaras.chunks_mut(por)) {
+            s.spawn(move || {
+                for (k, f) in fr.iter().enumerate() {
+                    preparar(f, g.ancho, g.alto, &g.lienzo, &mut t[k * por_imagen..(k + 1) * por_imagen]);
+                    c[k] = camara_de(f, g.ancho, g.alto, g.escala);
+                }
+            });
+        }
+    });
+    let salidas = modelo.ejecutar(&[lote.len(), 3, IMGSZ, IMGSZ], &tensor)?;
+    let salida = salidas.first().ok_or("el modelo no da salida")?;
+    if salida.0.len() != 3 || salida.0[0] != lote.len() || salida.0[1] < 5 {
+        return Err(format!("salida del modelo inesperada: {:?}", salida.0));
+    }
+    let (w, h) = (g.ancho as f64, g.alto as f64);
+    let mut out = Vec::with_capacity(lote.len());
+    for (k, (fr, &t)) in lote.iter().zip(tiempos).enumerate() {
+        let icons = detecciones(salida, k, &g.lienzo)
+            .into_iter()
+            .map(|(cx, cy)| {
+                let (cx, cy) = (cx as f64, cy as f64);
+                Icon {
+                    x: redondear(cx / w * MAPA, 1),
+                    y: redondear((1.0 - cy / h) * MAPA, 1),
+                    team: equipo_de(fr, g.ancho, g.alto, (cx, cy), g.mi_equipo, g.radio),
+                }
+            })
+            .collect();
+        // [x_min, y_min, x_max, y_max] en coordenadas de juego (y arriba).
+        let cam = camaras[k].map(|(x0, y0, x1, y1)| {
+            let a = |v: f64| v.round_ties_even();
+            [a(x0 as f64 / w * MAPA), a((1.0 - y1 as f64 / h) * MAPA), a(x1 as f64 / w * MAPA), a((1.0 - y0 as f64 / h) * MAPA)]
+        });
+        out.push(Sample { t: redondear(t, 2), icons, cam });
+    }
+    Ok(out)
+}
+
+/// Lee el minimapa de un vídeo y deja `minimap_positions.json` en
+/// `l.salida`, como hacía `minimap_positions.py`.
+///
+/// - Avisa del avance a `progreso` (0-99 tras cada lote si se sabe la
+///   duración, y 100 al acabar).
+/// - **Vuelca a medias** cada [`PARCIAL_CADA`] muestras en `<salida>.part` y
+///   **reanuda** desde ahí: cerrar la app a mitad no tira lo hecho.
+/// - `parar` se mira en cada fotograma; `lanzado` recibe el PID de ffmpeg
+///   (matarlo corta la lectura).
+/// - Si ffmpeg no acaba bien, lo hecho se vuelca al parcial y es un fallo:
+///   una lectura cortada no se guarda como análisis completo.
+pub(crate) fn leer_video(
+    l: &Lectura,
+    modelo: &mut crate::onnx::Modelo,
+    parar: &dyn Fn() -> bool,
+    lanzado: &mut dyn FnMut(u32),
+    progreso: &mut dyn FnMut(i64),
+) -> Result<Resumen, FalloLectura> {
+    let rect = if rect_valido(l.rect) {
+        l.rect
+    } else {
+        log::warn!("minimapa: recorte no válido {:?}; se usa el fijo", l.rect);
+        RECT_FIJO
+    };
+    let escala = escala_minimapa(rect);
+    let (ww, hh) = (l.ancho as f64, l.alto as f64);
+    let (x0, y0) = ((ww * rect.0) as i64, (hh * rect.2) as i64);
+    // ffmpeg redondea el recorte a dimensiones pares; leer filas del ancho
+    // pedido en vez del emitido desplaza cada fila y deforma la imagen.
+    let w = ((ww * rect.1) as i64 - x0).div_euclid(2) * 2;
+    let h = ((hh * rect.3) as i64 - y0).div_euclid(2) * 2;
+    if w <= 0 || h <= 0 {
+        return Err(FalloLectura::Leer(format!("recorte vacío ({w}x{h})")));
+    }
+    let (wu, hu) = (w as usize, h as usize);
+    let g = Geometria { ancho: wu, alto: hu, lienzo: lienzo(wu, hu), escala, radio: radio_aro(hu, escala), mi_equipo: l.mi_equipo };
+
+    let mut parcial = l.salida.as_os_str().to_owned();
+    parcial.push(".part");
+    let parcial = std::path::PathBuf::from(parcial);
+    let cab = Cabecera { video_offset: l.video_offset, yo: l.yo, mi_equipo: l.mi_equipo, rect };
+    let mut salida = reanudar(&parcial, &cab);
+    // Se retoma en el fotograma siguiente al último guardado.
+    let desde = salida.last().map_or(0.0, |s| s.t + 1.0 / FPS);
+    if !salida.is_empty() {
+        log::info!("minimapa: reanudando en {desde:.1}s ({} muestras ya hechas)", salida.len());
+    }
+    if parar() {
+        return Err(FalloLectura::Parada);
+    }
+
+    let mut entrada = decodificacion_por_gpu(l.ffmpeg, l.video);
+    if !entrada.is_empty() {
+        log::info!("minimapa: decodificando con {}", entrada.join(" "));
+    }
+    if desde > 0.0 {
+        entrada.extend(["-ss".to_string(), format!("{desde:.3}")]);
+    }
+    let entrada: Vec<&str> = entrada.iter().map(String::as_str).collect();
+    let filtro = format!("fps={},crop={w}:{h}:{x0}:{y0}", json_float(FPS));
+    let peticion = crate::frames::Peticion {
+        video: l.video,
+        loglevel: "error",
+        entrada: &entrada,
+        filtro: Some(&filtro),
+        salida: &[],
+        pixel: crate::frames::Pixel::Bgr24,
+        ancho: wu,
+        alto: hu,
+    };
+    let mut lector = crate::frames::Lector::lanzar(l.ffmpeg, &peticion, |linea| {
+        let linea = String::from_utf8_lossy(linea);
+        if !linea.trim().is_empty() {
+            log::info!("minimapa: ffmpeg: {linea}");
+        }
+    })
+    .map_err(FalloLectura::Lanzar)?;
+    if let Some(pid) = lector.id() {
+        lanzado(pid);
+    }
+
+    let (mut lote, mut tiempos): (Vec<Vec<u8>>, Vec<f64>) = (Vec::new(), Vec::new());
+    let mut idx = 0usize;
+    let mut ultimo_pct = -1;
+    loop {
+        if parar() {
+            return Err(FalloLectura::Parada);
+        }
+        let mut buf = Vec::new();
+        match lector.siguiente(&mut buf) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(e) => return Err(FalloLectura::Leer(format!("leyendo fotogramas: {e}"))),
+        }
+        lote.push(buf);
+        tiempos.push(desde + idx as f64 / FPS);
+        idx += 1;
+        if lote.len() >= LOTE {
+            let hechas = salida.len();
+            salida.extend(procesar_lote(&lote, &tiempos, &g, modelo).map_err(FalloLectura::Leer)?);
+            lote.clear();
+            tiempos.clear();
+            if let Some(dur) = l.duracion.filter(|d| *d > 0.0) {
+                let pct = ((100.0 * (desde + idx as f64 / FPS) / dur) as i64).min(99);
+                if pct != ultimo_pct {
+                    ultimo_pct = pct;
+                    progreso(pct);
+                }
+            }
+            if salida.len() / PARCIAL_CADA != hechas / PARCIAL_CADA {
+                volcar(&parcial, &cab.json(&salida)).map_err(FalloLectura::Leer)?;
+            }
+        }
+    }
+    if parar() {
+        return Err(FalloLectura::Parada);
+    }
+    if !lote.is_empty() {
+        salida.extend(procesar_lote(&lote, &tiempos, &g, modelo).map_err(FalloLectura::Leer)?);
+    }
+
+    // Que ffmpeg haya terminado bien es lo que separa "el vídeo se acabó" de
+    // "el vídeo se rompió". Si falla, lo hecho se queda en el parcial y la
+    // próxima pasada lo retoma.
+    let estado = lector.terminar().map_err(|e| FalloLectura::Leer(format!("esperando a ffmpeg: {e}")))?;
+    if !estado.success() {
+        volcar(&parcial, &cab.json(&salida)).map_err(FalloLectura::Leer)?;
+        let codigo = estado.code().map_or("?".to_string(), |c| c.to_string());
+        return Err(FalloLectura::Leer(format!(
+            "ffmpeg terminó con código {codigo}: el vídeo se leyó a medias ({} muestras guardadas para reanudar)",
+            salida.len()
+        )));
+    }
+    volcar(l.salida, &cab.json(&salida)).map_err(FalloLectura::Leer)?;
+    if parcial.exists() {
+        let _ = std::fs::remove_file(&parcial);
+    }
+    progreso(100);
+    let iconos = salida.iter().map(|s| s.icons.len()).sum();
+    let con_equipo = salida.iter().flat_map(|s| &s.icons).filter(|i| i.team.is_some()).count();
+    Ok(Resumen { muestras: salida.len(), iconos, con_equipo })
+}
+
 //// En qué punto está el procesado del vídeo de una partida.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -647,14 +1314,14 @@ pub enum Estado {
     /// Se puede procesar, pero nadie lo ha pedido.
     Falta,
     /// No hay con qué: falta el vídeo, los datos de Riot con los que situarlo,
-    /// o el detector (script y modelo) en esta instalación.
+    /// o el detector (modelo y ONNX Runtime) en esta instalación.
     NoDisponible,
 }
 
 /// Una pasada en marcha.
 #[derive(Default)]
 struct Trabajo {
-    /// PID del Python. 0 mientras se está lanzando.
+    /// PID del ffmpeg que lee el vídeo. 0 mientras se está lanzando.
     pid: u32,
     /// Lo paró el usuario. Sin esto, cancelar se veía igual que fallar: el
     /// proceso muere con código de error y el aviso decía "el análisis falló".
@@ -672,25 +1339,20 @@ fn en_curso() -> &'static std::sync::Mutex<std::collections::HashMap<String, Tra
     M.get_or_init(Default::default)
 }
 
-/// Rutas del script y del modelo, o `None` si esta instalación no los trae.
-fn recursos(app: &tauri::AppHandle) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
-    // El modelo y el script viajan como recursos empaquetados; la ruta relativa
-    // sólo se usa como último recurso en desarrollo. Este proyecto ya se ha
-    // roto antes en instalaciones limpias por rutas fijas.
-    let script = crate::cv_analyzer::resolve_resource(app, "python_scripts/minimap_positions.py")
-        .unwrap_or_else(|| Path::new("python_scripts/minimap_positions.py").to_path_buf());
-    // El modelo viaja en ONNX, no en `.pt`, y no es un detalle de formato: `.pt`
-    // obliga a `ultralytics`, que arrastra torch —dos gigas— y sólo existe en el
-    // entorno de entreno. En ONNX lo mueve el runtime de Python que la app ya
-    // empaqueta, el mismo que usa el analizador de VOD.
+/// Ruta del modelo, o `None` si esta instalación no lo trae o le falta ONNX
+/// Runtime ([`crate::onnx::dll`]).
+fn recursos(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    // El modelo viaja como recurso empaquetado; la ruta relativa sólo se usa
+    // como último recurso en desarrollo. Este proyecto ya se ha roto antes en
+    // instalaciones limpias por rutas fijas.
     //
-    // Esto estuvo apuntando a `.venv-train` y por tanto **no funcionaba para
-    // nadie más que en esta máquina**: sin ese entorno se saltaba el procesado
-    // en silencio y la mitad del análisis de presión no existía. Es la tercera
-    // vez que este proyecto se rompe así (ffmpeg, el analizador, esto).
+    // En ONNX, no en `.pt`, y no es un detalle de formato: `.pt` obliga a
+    // `ultralytics`, que arrastra torch —dos gigas— y sólo existe en el
+    // entorno de entreno. Esto estuvo apuntando a `.venv-train` y por tanto
+    // **no funcionaba para nadie más que en esta máquina**.
     let modelo = crate::cv_analyzer::resolve_resource(app, "models/minimap_icons.onnx")
         .unwrap_or_else(|| Path::new("models/minimap_icons.onnx").to_path_buf());
-    (script.exists() && modelo.exists()).then_some((script, modelo))
+    (modelo.exists() && crate::onnx::dll(app).is_some()).then_some(modelo)
 }
 
 /// Ruta del JSON de posiciones densas de una partida.
@@ -779,8 +1441,8 @@ pub fn cancelar(match_id: &str) {
     let Some(pid) = pid.filter(|p| *p != 0) else {
         return;
     };
-    // El árbol entero: de Python cuelga un ffmpeg que si no queda huérfano
-    // leyendo un vídeo de 4 GB.
+    // El ffmpeg que lee el vídeo: al morir, la lectura se queda sin fotogramas
+    // y el bucle ve la marca de parada.
     let _ = crate::proc::hide_console(std::process::Command::new("taskkill").args([
         "/F",
         "/T",
@@ -964,11 +1626,10 @@ pub fn parar_lote() {
 
 /// Para todo lo que esté procesándose. Se llama al salir de la app.
 ///
-/// Sin esto, ocultar la consola del hijo (que es lo que arregla la ventana
-/// negra) tenía un efecto feo de propina: al cerrar la app quedaba un Python
-/// invisible leyendo un vídeo de 4 GB, sin ventana que cerrar ni botón que
-/// pulsar. Matarlo aquí cuesta como mucho el último tramo sin volcar —el
-/// parcial se conserva y la siguiente pasada lo retoma.
+/// Sin esto, al cerrar la app quedaba un ffmpeg invisible leyendo un vídeo de
+/// 4 GB, sin ventana que cerrar ni botón que pulsar. Matarlo aquí cuesta como
+/// mucho el último tramo sin volcar —el parcial se conserva y la siguiente
+/// pasada lo retoma.
 pub fn cancelar_todo() {
     let ids: Vec<String> = en_curso()
         .lock()
@@ -982,17 +1643,24 @@ pub fn cancelar_todo() {
 
 /// Lanza el procesado del vídeo de una partida para extraer posiciones densas.
 ///
-/// Tarda ~2 minutos por partida (medido: 2m09s sobre una de 28 min con el
-/// runtime de CPU), así que va en un hilo aparte y avisa del avance por el
-/// evento `minimap_progress`.
+/// Tarda minutos por partida (medido con el script: 2m09s sobre una de 28 min
+/// por CPU; descodificar el vídeo es lo que más pesa), así que va en un hilo
+/// aparte y avisa del avance por el evento `minimap_progress` (0-100, y -1 si
+/// falla).
 ///
 /// **Ya no se dispara solo.** Antes lo lanzaba el abrir la pestaña de Impacto, y
 /// como el proceso salía con consola propia, cerrar esa ventana negra mataba el
 /// trabajo justo antes de que escribiera nada: a la visita siguiente vuelta a
 /// empezar, y otra ventana. Ahora lo pide el usuario, se ve avanzar, se puede
 /// parar y lo hecho no se pierde.
+///
+/// Corre en Rust ([`leer_video`]) con el ONNX Runtime empaquetado, por CPU.
+/// Antes lanzaba `minimap_positions.py`, y si en la máquina existía el entorno
+/// de entreno (`onnxruntime-gpu`) usaba ese Python con CUDA: eso sólo
+/// abarataba el modelo (4,2 s → 0,2 s por 320 fotogramas), no la descodificación
+/// del vídeo, que es casi todo el tiempo, y sólo existía en la máquina de
+/// desarrollo. Ya no hay Python que elegir.
 pub fn spawn_processing(app: &tauri::AppHandle, match_id: &str) -> Result<(), String> {
-    let dir = crate::storage::get_match_dir(match_id);
     if ruta(match_id).exists() && es_actual(match_id) {
         return Ok(()); // ya procesada con el detector actual
     }
@@ -1012,7 +1680,7 @@ pub fn spawn_processing(app: &tauri::AppHandle, match_id: &str) -> Result<(), St
         }
     };
 
-    let Some((script, modelo)) = recursos(app) else {
+    let Some(modelo) = recursos(app) else {
         soltar(match_id);
         return Err("Esta instalación no trae el detector de minimapa.".into());
     };
@@ -1032,64 +1700,46 @@ pub fn spawn_processing(app: &tauri::AppHandle, match_id: &str) -> Result<(), St
         );
     }
 
-    // Quién eres se lo dice la app: el script comparaba el nombre visible del
-    // campeón con el id de Riot y moría con «Maestro Yi» o «K'Sante».
-    let Some(yo) = crate::storage::load_raw_match(match_id)
+    // Quién eres lo sabe la app: el script comparaba el nombre visible del
+    // campeón con el id de Riot y moría con «Maestro Yi» o «K'Sante». Tu
+    // equipo es el de tu participante en la partida de Riot.
+    let Some((yo, mi_equipo)) = crate::storage::load_raw_match(match_id)
         .and_then(|raw| serde_json::from_str::<crate::riot_api::MatchDto>(&raw).ok())
-        .and_then(|m| crate::jugador::participant_id(&meta, &m.info.participants))
+        .and_then(|m| {
+            let yo = crate::jugador::participant_id(&meta, &m.info.participants)?;
+            Some((yo, m.info.participants.get(usize::try_from(yo - 1).ok()?)?.teamId))
+        })
     else {
         soltar(match_id);
         return Err("No se sabe cuál de los diez jugadores eres en esta partida.".into());
     };
 
-    // El ffmpeg EMPAQUETADO, no el del PATH. El script llamaba a `ffmpeg` y
-    // `ffprobe` por su nombre: aquí funcionaba porque están instalados a mano y
-    // en cualquier otra máquina moría en el primer segundo. `ffprobe` además ni
-    // se empaqueta, así que la resolución se lee de la cabecera —que es para lo
-    // que existe `proc::video_info`— y se le pasa hecha.
+    // El ffmpeg EMPAQUETADO, no el del PATH, y la resolución de la cabecera
+    // (`proc::video_info`): `ffprobe` ni se empaqueta.
     let ffmpeg = crate::proc::ffmpeg(app);
     let (w, h, dur) =
         crate::proc::video_info(&ffmpeg, &meta.video_path).unwrap_or((1920.0, 1080.0, None));
     let duracion = dur.unwrap_or(meta.game_duration as f64 + meta.video_offset.unwrap_or(0.0));
     let rect = rect_de(&meta);
-
-    let (py, cuda_dll) = python(app);
-    let dir_s = dir.to_string_lossy().to_string();
+    let video_offset = meta.video_offset.unwrap_or(0.0);
+    let video = meta.video_path.clone();
     let id = match_id.to_string();
     let app = app.clone();
     std::thread::spawn(move || {
-        use std::io::{BufRead, BufReader};
         use tauri::Emitter;
 
-        log::info!("minimapa: procesando el vídeo de {id} con {py}");
-        let mut cmd = std::process::Command::new(&py);
-        cmd.arg(script)
-            .arg("--match")
-            .arg(&dir_s)
-            .arg("--yo")
-            .arg(yo.to_string())
-            .arg("--modelo")
-            .arg(modelo)
-            .arg("--ffmpeg")
-            .arg(&ffmpeg)
-            .arg("--wh")
-            .arg(format!("{}x{}", w as i64, h as i64))
-            .arg("--duracion")
-            .arg(format!("{duracion:.2}"))
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        if let Some(dll) = &cuda_dll {
-            cmd.env("VOD_CUDA_DLL_DIR", dll);
-        }
-        pasar_rect(&mut cmd, rect);
-        // Sin esto Windows le abre una consola propia al hijo. Era LA ventana
-        // negra que aparecía al entrar en Impacto, y cerrarla mataba el análisis.
-        crate::proc::hide_console(&mut cmd);
-
-        let mut hijo = match cmd.spawn() {
-            Ok(c) => c,
+        log::info!("minimapa: procesando el vídeo de {id}");
+        // El script también leía el timeline (y moría si no se entendía).
+        let preparado = std::fs::read_to_string(crate::storage::get_timeline_path(&id))
+            .ok()
+            .and_then(|r| serde_json::from_str::<serde::de::IgnoredAny>(&r).ok())
+            .ok_or_else(|| "el timeline de Riot no se puede leer".to_string())
+            .and_then(|_| crate::onnx::iniciar_app(&app))
+            .and_then(|_| crate::onnx::cargar(&modelo));
+        let mut modelo = match preparado {
+            Ok(m) => m,
             Err(e) => {
-                log::warn!("minimapa: no se pudo lanzar para {id}: {e}");
+                log::warn!("minimapa: no se pudo empezar {id}: {e}");
                 if let Ok(mut c) = en_curso().lock() {
                     c.remove(&id);
                 }
@@ -1097,34 +1747,32 @@ pub fn spawn_processing(app: &tauri::AppHandle, match_id: &str) -> Result<(), St
                 return;
             }
         };
-        if let Ok(mut c) = en_curso().lock() {
-            if let Some(t) = c.get_mut(&id) {
-                t.pid = hijo.id();
+
+        let salida = ruta(&id);
+        let lectura = Lectura {
+            ffmpeg: &ffmpeg,
+            video: &video,
+            salida: &salida,
+            ancho: w as i64,
+            alto: h as i64,
+            // Con dos decimales, como se le pasaba al script.
+            duracion: format!("{duracion:.2}").parse().ok(),
+            rect,
+            video_offset,
+            yo,
+            mi_equipo,
+        };
+        let parar = || en_curso().lock().ok().and_then(|m| m.get(&id).map(|t| t.cancelado)).unwrap_or(false);
+        let mut lanzado = |pid: u32| {
+            if let Some(t) = en_curso().lock().ok().as_mut().and_then(|c| c.get_mut(&id)) {
+                t.pid = pid;
             }
-        }
+        };
+        let mut progreso = |pct: i64| {
+            let _ = app.emit("minimap_progress", (id.clone(), pct as f64));
+        };
+        let r = leer_video(&lectura, &mut modelo, &parar, &mut lanzado, &mut progreso);
 
-        // Progreso por stderr (`PROGRESS:<0-100>`), el mismo formato que el
-        // analizador de VOD y el de saltos de cámara.
-        if let Some(err) = hijo.stderr.take() {
-            let app = app.clone();
-            let id = id.clone();
-            std::thread::spawn(move || {
-                for linea in BufReader::new(err).lines().map_while(Result::ok) {
-                    match linea
-                        .strip_prefix("PROGRESS:")
-                        .and_then(|v| v.trim().parse::<f64>().ok())
-                    {
-                        Some(pct) => {
-                            let _ = app.emit("minimap_progress", (id.clone(), pct));
-                        }
-                        None if !linea.trim().is_empty() => log::info!("minimapa[{id}]: {linea}"),
-                        None => {}
-                    }
-                }
-            });
-        }
-
-        let salida = hijo.wait_with_output();
         let cancelado = en_curso()
             .lock()
             .ok()
@@ -1137,20 +1785,29 @@ pub fn spawn_processing(app: &tauri::AppHandle, match_id: &str) -> Result<(), St
             log::info!("minimapa: {id} parada por el usuario");
             return;
         }
-        let ok = match salida {
-            Ok(o) if o.status.success() => {
-                log::info!("minimapa: {id} lista");
+        let ok = match r {
+            Ok(res) => {
+                log::info!(
+                    "minimapa: {id} lista: {} muestras, {} iconos ({:.1} por muestra), con equipo por el aro {}/{} ({:.0}%)",
+                    res.muestras,
+                    res.iconos,
+                    res.iconos as f64 / res.muestras.max(1) as f64,
+                    res.con_equipo,
+                    res.iconos,
+                    100.0 * res.con_equipo as f64 / res.iconos.max(1) as f64
+                );
                 true
             }
-            Ok(o) => {
-                log::warn!(
-                    "minimapa: falló {id}: {}",
-                    String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("")
-                );
+            Err(FalloLectura::Lanzar(e)) => {
+                log::warn!("minimapa: no se pudo lanzar ffmpeg para {id}: {e}");
                 false
             }
-            Err(e) => {
-                log::warn!("minimapa: se perdió el proceso de {id}: {e}");
+            Err(FalloLectura::Leer(e)) => {
+                log::warn!("minimapa: falló {id}: {e}");
+                false
+            }
+            Err(FalloLectura::Parada) => {
+                log::warn!("minimapa: {id} parada sin marca de cancelación");
                 false
             }
         };
@@ -1162,41 +1819,6 @@ pub fn spawn_processing(app: &tauri::AppHandle, match_id: &str) -> Result<(), St
         );
     });
     Ok(())
-}
-
-/// Qué Python usar, y con qué DLL de CUDA a mano.
-///
-/// El runtime empaquetado sólo trae `onnxruntime` de CPU. Si en esta máquina
-/// existe el entorno de entreno (`onnxruntime-gpu`), se usa ese y se le pasa el
-/// directorio de DLL de torch en `VOD_CUDA_DLL_DIR` — **sin eso el proveedor
-/// CUDA no carga y todo sigue por CPU en silencio**, que es justo lo que
-/// invalidó la primera medición de esto.
-///
-/// Lo que se gana, medido sobre el mismo vídeo por partes:
-///
-/// | | CPU | CUDA |
-/// |---|---|---|
-/// | modelo (320 fotogramas) | 4,21 s | 0,20 s |
-/// | todo menos descodificar | 5,98 s | 1,81 s |
-///
-/// El modelo va 21× más rápido, pero el total de una pasada sólo baja de ~2m28 a
-/// ~1m50: **descodificar el vídeo son 1m32 y eso no lo toca nadie** (probado
-/// también `-hwaccel cuda` y `d3d11va`: 1m41 y 1m48, peor que por software,
-/// porque hay que traerse cada fotograma de vuelta a memoria).
-///
-/// En cualquier instalación normal no hay venv, así que se usa el empaquetado y
-/// el resultado es idéntico — sólo cambia el reloj.
-fn python(app: &tauri::AppHandle) -> (String, Option<std::path::PathBuf>) {
-    match crate::cv_analyzer::gpu_python() {
-        Some(py) => {
-            let dll = crate::cv_analyzer::torch_lib_dir();
-            (
-                py.to_string_lossy().to_string(),
-                dll.is_dir().then_some(dll),
-            )
-        }
-        None => (crate::cv_analyzer::python_command(app), None),
-    }
 }
 
 #[cfg(test)]
@@ -1212,6 +1834,309 @@ mod tests {
 
     fn equipos(p: &Positions) -> Vec<Option<i32>> {
         p.samples[0].icons.iter().map(|i| i.team).collect()
+    }
+
+    /// Lo que daba `minimap_positions.py` con las mismas entradas (apuntado
+    /// del script): `radio_aro`, `umbral_blanco` y `escala_minimapa`.
+    #[test]
+    fn geometria_del_aro_y_del_blanco_como_el_script() {
+        assert_eq!(escala_minimapa(RECT_FIJO), 1.0);
+        assert_eq!(escala_minimapa((0.1, 0.2, 0.6, 0.97)), 1.057143);
+        for (e, r378, r504, umbral) in [
+            (1.0, 9.0, 9.0, (190.0, 50.0)),
+            (0.9, 8.1, 9.0, (175.02994011976048, 58.98203592814371)),
+            (0.833, 7.497, 9.0, (165.0, 65.0)),
+            (0.5, 6.75, 9.0, (165.0, 65.0)),
+            (1.2, 9.0, 10.799999999999999, (190.0, 50.0)),
+        ] {
+            assert_eq!(radio_aro(378, e), r378, "escala {e}");
+            assert_eq!(radio_aro(504, e), r504, "escala {e}");
+            assert_eq!(radio_aro(1080, e), 19.285714285714285, "escala {e}");
+            assert_eq!(umbral_blanco(e), umbral, "escala {e}");
+        }
+    }
+
+    /// Los `np.cos(np.radians(a))` y `np.sin(..)` con que el script muestrea
+    /// el aro, apuntados en bits (numpy 2.5 en esta máquina, igual que
+    /// `math.cos`).
+    #[test]
+    fn giro_como_numpy() {
+        let cos: [u64; 30] = [
+            0x3ff0000000000000, 0x3fef4cfc327a0080, 0x3fed3bc3aeff7f95, 0x3fe9e3779b97f4a8, 0x3fe5698496e20bd8, 0x3fe0000000000001,
+            0x3fd3c6ef372fe950, 0x3fbac2609b3c576b, 0xbfbac2609b3c5772, 0xbfd3c6ef372fe94e, 0xbfdffffffffffffc, 0xbfe5698496e20bd8,
+            0xbfe9e3779b97f4a7, 0xbfed3bc3aeff7f94, 0xbfef4cfc327a0080, 0xbff0000000000000, 0xbfef4cfc327a007f, 0xbfed3bc3aeff7f95,
+            0xbfe9e3779b97f4a8, 0xbfe5698496e20bd7, 0xbfe0000000000004, 0xbfd3c6ef372fe952, 0xbfbac2609b3c5764, 0x3fbac2609b3c5749,
+            0x3fd3c6ef372fe94c, 0x3fe0000000000001, 0x3fe5698496e20bd4, 0x3fe9e3779b97f4a7, 0x3fed3bc3aeff7f96, 0x3fef4cfc327a007f,
+        ];
+        let sin: [u64; 30] = [
+            0x0000000000000000, 0x3fca9cd9ac4258f6, 0x3fda07f921061ad1, 0x3fe2cf2304755a5e, 0x3fe7c7d7a833bec2, 0x3febb67ae8584caa,
+            0x3fee6f0e134454ff, 0x3fefd31f94f867c6, 0x3fefd31f94f867c6, 0x3fee6f0e13445500, 0x3febb67ae8584cab, 0x3fe7c7d7a833bec2,
+            0x3fe2cf2304755a5f, 0x3fda07f921061ad5, 0x3fca9cd9ac4258f5, 0x3ca1a62633145c07, 0xbfca9cd9ac4258fc, 0xbfda07f921061ad1,
+            0xbfe2cf2304755a5d, 0xbfe7c7d7a833bec3, 0xbfebb67ae8584ca9, 0xbfee6f0e134454ff, 0xbfefd31f94f867c7, 0xbfefd31f94f867c7,
+            0xbfee6f0e13445500, 0xbfebb67ae8584caa, 0xbfe7c7d7a833bec5, 0xbfe2cf2304755a60, 0xbfda07f921061ad0, 0xbfca9cd9ac425909,
+        ];
+        for (k, &(c, s)) in giro().iter().enumerate() {
+            assert_eq!((c.to_bits(), s.to_bits()), (cos[k], sin[k]), "{} grados", 12 * k);
+        }
+    }
+
+    /// El acolchado de los recortes de 1440p (532×504) y 1080p (398×378).
+    #[test]
+    fn el_lienzo_respeta_la_proporcion() {
+        assert_eq!(lienzo(532, 504), Lienzo { esc: 416.0 / 532.0, nw: 416, nh: 394, px: 0, py: 11 });
+        assert_eq!(lienzo(398, 378), Lienzo { esc: 416.0 / 398.0, nw: 416, nh: 395, px: 0, py: 10 });
+        assert_eq!(lienzo(300, 600), Lienzo { esc: 416.0 / 600.0, nw: 208, nh: 416, px: 104, py: 0 });
+    }
+
+    /// La entrada del modelo: RGB en planos, entre 255, con el gris 114 fuera
+    /// del recorte.
+    #[test]
+    fn la_entrada_es_rgb_sobre_gris() {
+        let (w, h) = (416, 208);
+        let fr: Vec<u8> = (0..w * h).flat_map(|_| [10u8, 20, 30]).collect();
+        let lz = lienzo(w, h);
+        assert_eq!((lz.nw, lz.nh, lz.px, lz.py), (416, 208, 0, 104));
+        let mut t = vec![0f32; 3 * IMGSZ * IMGSZ];
+        preparar(&fr, w, h, &lz, &mut t);
+        let plano = IMGSZ * IMGSZ;
+        let en = |c: usize, y: usize, x: usize| t[c * plano + y * IMGSZ + x];
+        assert_eq!([en(0, 0, 0), en(1, 0, 0), en(2, 0, 0)], [114.0 / 255.0; 3]);
+        assert_eq!([en(0, 104, 5), en(1, 104, 5), en(2, 104, 5)], [30.0 / 255.0, 20.0 / 255.0, 10.0 / 255.0]);
+        assert_eq!(en(2, 311, 415), 10.0 / 255.0);
+        assert_eq!(en(2, 312, 415), 114.0 / 255.0);
+    }
+
+    /// Lo que da `nms` del script con las mismas cajas: fuera la repetida,
+    /// las que solapan poco se quedan, por confianza y, en el empate, la
+    /// primera.
+    #[test]
+    fn nms_como_el_script() {
+        let cajas = [
+            [100.0, 100.0, 20.0, 20.0, 0.9],
+            [105.0, 100.0, 20.0, 20.0, 0.95],
+            [300.0, 300.0, 10.0, 10.0, 0.5],
+            [112.0, 100.0, 20.0, 20.0, 0.95],
+            [100.0, 100.0, 20.0, 20.0, 0.9],
+        ];
+        assert_eq!(nms(&cajas), [(105.0, 100.0), (112.0, 100.0), (100.0, 100.0), (300.0, 300.0)]);
+        assert_eq!(nms(&[]), []);
+        // Solape justo por encima de 0,7: se quita; justo por debajo, no.
+        assert_eq!(nms(&[[0.0, 0.0, 10.0, 10.0, 0.9], [1.0, 0.0, 10.0, 10.0, 0.8]]), [(0.0, 0.0)]);
+        assert_eq!(nms(&[[0.0, 0.0, 10.0, 10.0, 0.9], [2.0, 0.0, 10.0, 10.0, 0.8]]), [(0.0, 0.0), (2.0, 0.0)]);
+    }
+
+    /// Un fotograma de `w × h` de fondo oscuro con un aro de color centrado
+    /// en `(cx, cy)` entre los radios `r0` y `r1`.
+    fn con_aro(w: usize, h: usize, (cx, cy): (f64, f64), (r0, r1): (f64, f64), bgr: [u8; 3]) -> Vec<u8> {
+        let mut fr = vec![20u8; w * h * 3];
+        for y in 0..h {
+            for x in 0..w {
+                let d = (x as f64 - cx).hypot(y as f64 - cy);
+                if d >= r0 && d <= r1 {
+                    fr[3 * (y * w + x)..3 * (y * w + x) + 3].copy_from_slice(&bgr);
+                }
+            }
+        }
+        fr
+    }
+
+    #[test]
+    fn el_equipo_sale_del_aro() {
+        let (w, h) = (100, 100);
+        let azul = con_aro(w, h, (50.0, 50.0), (7.0, 13.0), [230, 120, 20]);
+        let rojo = con_aro(w, h, (50.0, 50.0), (7.0, 13.0), [30, 30, 220]);
+        // El aro azul es tu equipo, juegues en el lado que juegues.
+        assert_eq!(equipo_de(&azul, w, h, (50.0, 50.0), 200, 9.0), Some(200));
+        assert_eq!(equipo_de(&azul, w, h, (50.0, 50.0), 100, 9.0), Some(100));
+        assert_eq!(equipo_de(&rojo, w, h, (50.0, 50.0), 100, 9.0), Some(200));
+        // Sin aro (fondo apagado), o con el icono fuera del recorte: no se sabe.
+        assert_eq!(equipo_de(&vec![20u8; w * h * 3], w, h, (50.0, 50.0), 100, 9.0), None);
+        assert_eq!(equipo_de(&azul, w, h, (-40.0, -40.0), 100, 9.0), None);
+    }
+
+    /// Un marco blanco de 2 px es la cámara; una mancha blanca del mismo
+    /// tamaño no, ni un trazo corto.
+    #[test]
+    fn la_camara_es_un_marco_blanco() {
+        let (w, h) = (398usize, 378usize);
+        let pinta = |fr: &mut Vec<u8>, (x0, y0, x1, y1): (usize, usize, usize, usize), lleno: bool| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let borde = x < x0 + 2 || x >= x1 - 2 || y < y0 + 2 || y >= y1 - 2;
+                    if lleno || borde {
+                        fr[3 * (y * w + x)..3 * (y * w + x) + 3].copy_from_slice(&[235, 235, 235]);
+                    }
+                }
+            }
+        };
+        let mut fr = vec![30u8; w * h * 3];
+        pinta(&mut fr, (100, 120, 200, 190), false);
+        pinta(&mut fr, (10, 10, 16, 14), true);
+        // La dilatación de 3×3 lo agranda un píxel por cada lado.
+        assert_eq!(camara_de(&fr, w, h, 1.0), Some((99, 119, 201, 191)));
+        let mut mancha = vec![30u8; w * h * 3];
+        pinta(&mut mancha, (100, 120, 200, 190), true);
+        assert_eq!(camara_de(&mancha, w, h, 1.0), None);
+        assert_eq!(camara_de(&vec![30u8; w * h * 3], w, h, 1.0), None);
+    }
+
+    /// El fichero como lo escribe `json.dump` del script (apuntado de Python
+    /// con los mismos valores).
+    #[test]
+    fn json_como_el_script() {
+        let cab = Cabecera { video_offset: 12.345, yo: 7, mi_equipo: 200, rect: RECT_FIJO };
+        let muestras = vec![
+            Sample { t: 0.0, icons: vec![], cam: None },
+            Sample {
+                t: 0.5,
+                icons: vec![
+                    Icon { x: redondear(123.456, 1), y: -0.0, team: Some(100) },
+                    Icon { x: 1e-05, y: 14870.0, team: None },
+                ],
+                cam: Some([1.0, 2.0, 3.0, 4.0]),
+            },
+        ];
+        assert_eq!(
+            cab.json(&muestras),
+            r#"{"fps": 2.0, "video_offset": 12.345, "self_participant_id": 7, "self_team_id": 200, "team_from": "ally_ring", "camera": 1, "rect": [0.787, 0.995, 0.622, 0.972], "samples": [{"t": 0.0, "icons": []}, {"t": 0.5, "icons": [{"x": 123.5, "y": -0.0, "team": 100}, {"x": 1e-05, "y": 14870.0, "team": null}], "cam": [1, 2, 3, 4]}]}"#
+        );
+        // Y lo escrito se vuelve a leer como posiciones.
+        let p = Positions::from_json(&cab.json(&muestras)).unwrap();
+        assert_eq!((p.samples.len(), p.samples[1].icons[0].team, p.samples[1].cam), (2, Some(100), Some([1.0, 2.0, 3.0, 4.0])));
+    }
+
+    /// Se reanuda sólo un parcial del mismo vídeo y con los mismos
+    /// parámetros; uno sin `rect` vale si el recorte es el fijo.
+    #[test]
+    fn se_reanuda_solo_el_mismo_analisis() {
+        let dir = std::env::temp_dir().join(format!("lr_mm_reanudar_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let parcial = dir.join("minimap_positions.json.part");
+        let cab = Cabecera { video_offset: 3.0, yo: 2, mi_equipo: 100, rect: RECT_FIJO };
+        let muestras = vec![Sample { t: 7.5, icons: vec![Icon { x: 1.5, y: 2.5, team: None }], cam: None }];
+        std::fs::write(&parcial, cab.json(&muestras)).unwrap();
+        let r = reanudar(&parcial, &cab);
+        assert_eq!((r.len(), r[0].t, r[0].icons[0].x), (1, 7.5, 1.5));
+        // `3` y `3.0` son lo mismo para Python; sin `rect`, el fijo.
+        std::fs::write(&parcial, r#"{"fps": 2, "video_offset": 3, "self_participant_id": 2, "self_team_id": 100, "team_from": "ally_ring", "camera": 1, "samples": [{"t": 1.0, "icons": []}]}"#).unwrap();
+        assert_eq!(reanudar(&parcial, &cab).len(), 1);
+        let otro = Cabecera { rect: (0.7, 0.9, 0.6, 0.9), ..cab };
+        assert_eq!(reanudar(&parcial, &otro).len(), 0);
+        for (k, v) in [("video_offset", "4.0"), ("self_participant_id", "3"), ("team_from", "null"), ("camera", "0")] {
+            let raw = cab.json(&muestras).replacen(&format!("\"{k}\": "), &format!("\"{k}\": {v}, \"_\": "), 1);
+            std::fs::write(&parcial, raw).unwrap();
+            assert_eq!(reanudar(&parcial, &cab).len(), 0, "{k}");
+        }
+        std::fs::write(&parcial, "{roto").unwrap();
+        assert_eq!(reanudar(&parcial, &cab).len(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(reanudar(&parcial, &cab).len(), 0);
+    }
+
+    /// Lee un vídeo con el detector de Rust, para compararlo con el script:
+    /// `LR_MM_VIDEO`, `LR_MM_SALIDA`, `LR_MM_WH` ("2560x1440"), `LR_FFMPEG`,
+    /// `LR_ONNX_DLL`, `LR_MM_MODELO` y, si se quieren, `LR_MM_RECT`
+    /// ("x0,x1,y0,y1"), `LR_MM_OFFSET`, `LR_MM_YO`, `LR_MM_EQUIPO` y
+    /// `LR_MM_DURACION`.
+    #[test]
+    fn minimapa_de_un_video() {
+        let var = |k: &str| std::env::var(k).ok();
+        let (Some(video), Some(salida), Some(wh), Some(ffmpeg), Some(dll), Some(modelo)) =
+            (var("LR_MM_VIDEO"), var("LR_MM_SALIDA"), var("LR_MM_WH"), var("LR_FFMPEG"), var("LR_ONNX_DLL"), var("LR_MM_MODELO"))
+        else {
+            return;
+        };
+        let inicio = std::time::Instant::now();
+        crate::onnx::iniciar(Path::new(&dll)).unwrap();
+        let mut m = crate::onnx::cargar(Path::new(&modelo)).unwrap();
+        let (w, h) = wh.split_once('x').unwrap();
+        let rect = var("LR_MM_RECT").map_or(RECT_FIJO, |r| {
+            let v: Vec<f64> = r.split(',').map(|s| s.parse().unwrap()).collect();
+            (v[0], v[1], v[2], v[3])
+        });
+        let lectura = Lectura {
+            ffmpeg: &ffmpeg,
+            video: &video,
+            salida: Path::new(&salida),
+            ancho: w.parse().unwrap(),
+            alto: h.parse().unwrap(),
+            duracion: var("LR_MM_DURACION").and_then(|d| d.parse().ok()),
+            rect,
+            video_offset: var("LR_MM_OFFSET").map_or(0.0, |v| v.parse().unwrap()),
+            yo: var("LR_MM_YO").map_or(1, |v| v.parse().unwrap()),
+            mi_equipo: var("LR_MM_EQUIPO").map_or(100, |v| v.parse().unwrap()),
+        };
+        let mut avances = Vec::new();
+        let r = leer_video(&lectura, &mut m, &|| false, &mut |_| {}, &mut |p| avances.push(p));
+        println!("{r:?} en {:.2} s; avance {avances:?}", inicio.elapsed().as_secs_f64());
+        assert!(r.is_ok());
+    }
+
+    /// Parar a media lectura corta enseguida sin escribir nada; matar a
+    /// ffmpeg (lo que hace `cancelar`) sin la marca es un vídeo leído a
+    /// medias: no hay fichero final y lo hecho queda en el parcial. Pide
+    /// `LR_MM_VIDEO`, `LR_MM_WH`, `LR_FFMPEG`, `LR_ONNX_DLL` y `LR_MM_MODELO`.
+    #[test]
+    fn parar_corta_la_lectura() {
+        let var = |k: &str| std::env::var(k).ok();
+        let (Some(video), Some(wh), Some(ffmpeg), Some(dll), Some(modelo)) =
+            (var("LR_MM_VIDEO"), var("LR_MM_WH"), var("LR_FFMPEG"), var("LR_ONNX_DLL"), var("LR_MM_MODELO"))
+        else {
+            return;
+        };
+        crate::onnx::iniciar(Path::new(&dll)).unwrap();
+        let mut m = crate::onnx::cargar(Path::new(&modelo)).unwrap();
+        let dir = std::env::temp_dir().join(format!("lr_mm_parar_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let salida = dir.join("minimap_positions.json");
+        let parcial = dir.join("minimap_positions.json.part");
+        let (w, h) = wh.split_once('x').unwrap();
+        let lectura = Lectura {
+            ffmpeg: &ffmpeg,
+            video: &video,
+            salida: &salida,
+            ancho: w.parse().unwrap(),
+            alto: h.parse().unwrap(),
+            duracion: None,
+            rect: RECT_FIJO,
+            video_offset: 0.0,
+            yo: 1,
+            mi_equipo: 100,
+        };
+        let (pid, leidos) = (std::cell::Cell::new(0u32), std::cell::Cell::new(0usize));
+        let r = leer_video(
+            &lectura,
+            &mut m,
+            &|| {
+                leidos.set(leidos.get() + 1);
+                leidos.get() > 3
+            },
+            &mut |p| pid.set(p),
+            &mut |_| {},
+        );
+        assert!(matches!(r, Err(FalloLectura::Parada)), "{r:?}");
+        assert!(pid.get() != 0 && !salida.exists() && !parcial.exists());
+
+        let inicio = std::time::Instant::now();
+        let r = leer_video(
+            &lectura,
+            &mut m,
+            &|| false,
+            &mut |p| {
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    let mut cmd = std::process::Command::new("taskkill");
+                    let _ = crate::proc::hide_console(cmd.args(["/F", "/T", "/PID", &p.to_string()])).output();
+                });
+            },
+            &mut |_| {},
+        );
+        println!("ffmpeg muerto: {r:?} en {:.2} s", inicio.elapsed().as_secs_f64());
+        assert!(matches!(r, Err(FalloLectura::Leer(_))), "{r:?}");
+        assert!(!salida.exists() && parcial.exists());
+        // La pasada siguiente lo retoma donde se quedó.
+        assert!(!reanudar(&parcial, &Cabecera { video_offset: 0.0, yo: 1, mi_equipo: 100, rect: RECT_FIJO }).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

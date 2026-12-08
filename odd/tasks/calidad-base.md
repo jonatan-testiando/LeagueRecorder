@@ -30,6 +30,7 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - T5p [S8] worker — speed: barras 1.7 s vs Python 9.6 s (testsrc2) and 5.0 vs 24.2 s (realistic ffv1), oleadas 4.2 vs 5.1 s; JSON cmp-identical; adds threads (reader thread + scoped threads), Risk: item 4. commit: perf(cv)
 - T5c [S8] worker+parent — hud_vida.py → Rust; png crate (0.17.16, already in lock via Tauri) instead of hand-written decoder; f64 dot instead of OpenBLAS emulation; verify: JSON byte-identical on 7 videos + 5 edge cases, scores within 7e-7, Rust faster (7.6 vs 8.0 s, 0.62 vs 0.92 s); cargo test 431 passed. Risk: item 5 (new direct dependency, locked version). commit: feat(hud)
 - T5d [S11] worker — ort =2.0.0-rc.15 (load-dynamic, api-30) + onnxruntime-win-x64-1.30.0 (SHA256 C6BA983B…0BA949) via scripts/fetch-onnxruntime.ps1; release.yml step; tauri.conf.json resource; src-tauri/src/onnx.rs; both models bit-identical to Python onnxruntime; cargo test 433 passed. Risk: item 5. commit: build(onnx)
+- T5e [S8,S11] worker — minimap_positions.py → Rust via ort; JSON byte-identical on 5 runs (1440p, 1080p, custom rect, AV1, resume); Rust 5.7 s vs Python 6.9 s; dropped ultralytics/CUDA dev paths; cargo test 448 passed. Risk: item 4 (cancel flag + ffmpeg kill across threads). commit: feat(minimapa)
 - T5 [S8] later — remaining scripts: barras, hud_vida, minimap_positions (ort), camera_snaps, yolo_backend, analyzer. Explorer estimate 4-7 weeks total; Python can only leave the installer once all are ported.
 - T6 [S3] later — trim features / real-match regression corpus.
 - T7 [S3] later — release cadence + beta channel.
@@ -47,3 +48,4 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - L9: T5p verify (independent, item 4): no blockers; native review due but blocked by the same reviewer-model config as T3.
 - L10: T5c first pass reproduced OpenBLAS/AVX2 arithmetic and a hand-written PNG+inflate decoder to get bit parity (+1300 lines in cv.rs). Parent judged it unmaintainable and CPU-specific; spec S8 amended (tolerance parity, `png` crate from the existing lock).
 - L11 (user): ONNX: "ort con onnxruntime.dll empaquetada".
+- L12: T5d verify: no blockers; parent confirmed the pinned SHA256 against the real GitHub download (fetch-onnxruntime.ps1 -Force: SHA256 OK). Native review due, blocked by reviewer config.

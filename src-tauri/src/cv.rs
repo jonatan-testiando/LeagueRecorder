@@ -9,10 +9,16 @@
 //! - [`cierre_horizontal`]: `cv2.morphologyEx(.., MORPH_CLOSE, k)` con
 //!   `k = getStructuringElement(MORPH_RECT, (ancho, 1))`.
 //! - [`resize_area`]: `cv2.resize(.., interpolation=INTER_AREA)` de 8 bits.
+//! - [`resize_lineal`]: `cv2.resize(.., interpolation=INTER_LINEAR)` de 8 bits.
+//! - [`erosion`] y [`dilatacion`]: `cv2.erode`/`cv2.dilate` de una máscara
+//!   con un rectángulo; [`apertura`] es `morphologyEx(.., MORPH_OPEN, ..)`.
+//! - [`contornos_externos`]: lo que da `cv2.boundingRect` de cada contorno de
+//!   `cv2.findContours(.., RETR_EXTERNAL, ..)`, en su orden.
 //! - [`leer_png`]: `cv2.imread(.., IMREAD_UNCHANGED)` de un PNG, con el crate
 //!   `png` (el mismo que ya trae Tauri).
 //!
-//! Las usan [`crate::oleadas`], [`crate::barras`] y [`crate::hud`].
+//! Las usan [`crate::oleadas`], [`crate::barras`], [`crate::hud`] y
+//! [`crate::minimap`].
 
 pub(crate) type Hsv = [u8; 3];
 
@@ -108,11 +114,9 @@ pub(crate) fn clasificar<const N: usize>(fr: &[u8], rangos: &[(Hsv, Hsv); N]) ->
     out
 }
 
-/// `cv2.inRange`: los dos extremos entran.
-/// Es la definición que cumple [`clasificar`]; fuera de las pruebas sólo se
-/// usa a través de él.
+/// `cv2.inRange`: los dos extremos entran. Es la definición que cumple
+/// [`clasificar`].
 #[inline(always)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn en_rango(p: Hsv, (lo, hi): (Hsv, Hsv)) -> bool {
     (lo[0] <= p[0]) & (p[0] <= hi[0]) & (lo[1] <= p[1]) & (p[1] <= hi[1]) & (lo[2] <= p[2]) & (p[2] <= hi[2])
 }
@@ -302,6 +306,162 @@ pub(crate) fn cierre_horizontal_bit(clases: &[u8], bit: u8, w: usize, h: usize, 
     cierre_de(|i| clases[i] & bit != 0, w, h, ancho)
 }
 
+// ------------------------------------------------------------ erode / dilate / open
+
+/// Una pasada de `erode` (`todos`) o `dilate` con una línea de `k` píxeles,
+/// horizontal o vertical, y el ancla por defecto (`k / 2`): cada píxel mira
+/// de `p - k/2` a `p - k/2 + k - 1` en ese eje (OpenCV no refleja el
+/// elemento). Lo de fuera de la imagen no cuenta (el `BORDER_CONSTANT` por
+/// defecto de la morfología). Se cuenta con sumas acumuladas: el coste no
+/// depende de `k`.
+fn ventana(m: &[bool], w: usize, h: usize, k: usize, horizontal: bool, todos: bool) -> Vec<bool> {
+    let k = k.max(1);
+    if k == 1 {
+        return m[..w * h].to_vec();
+    }
+    let ancla = k / 2;
+    // Largo de la línea, paso entre sus píxeles y cuántas hay.
+    let (largo, paso, lineas, salto) = if horizontal { (w, 1, h, w) } else { (h, w, w, 1) };
+    let mut out = vec![false; w * h];
+    let mut acum = vec![0u32; largo + 1];
+    for l in 0..lineas {
+        let base = l * salto;
+        for p in 0..largo {
+            acum[p + 1] = acum[p] + m[base + p * paso] as u32;
+        }
+        for p in 0..largo {
+            let lo = p.saturating_sub(ancla);
+            let hi = (p + k - ancla).min(largo);
+            let n = acum[hi] - acum[lo];
+            out[base + p * paso] = if todos { n as usize == hi - lo } else { n > 0 };
+        }
+    }
+    out
+}
+
+/// `cv2.erode(m, getStructuringElement(MORPH_RECT, (kw, kh)))` de una máscara:
+/// el rectángulo es separable (el mínimo del rectángulo recortado es el de
+/// las filas del de cada columna).
+pub(crate) fn erosion(m: &[bool], w: usize, h: usize, kw: usize, kh: usize) -> Vec<bool> {
+    ventana(&ventana(m, w, h, kw, true, true), w, h, kh, false, true)
+}
+
+/// `cv2.dilate(m, getStructuringElement(MORPH_RECT, (kw, kh)))` (o
+/// `np.ones((kh, kw))`) de una máscara.
+pub(crate) fn dilatacion(m: &[bool], w: usize, h: usize, kw: usize, kh: usize) -> Vec<bool> {
+    ventana(&ventana(m, w, h, kw, true, false), w, h, kh, false, false)
+}
+
+/// `cv2.morphologyEx(m, MORPH_OPEN, getStructuringElement(MORPH_RECT, (kw,
+/// kh)))`: `erode` y luego `dilate`, con el mismo elemento y ancla.
+pub(crate) fn apertura(m: &[bool], w: usize, h: usize, kw: usize, kh: usize) -> Vec<bool> {
+    dilatacion(&erosion(m, w, h, kw, kh), w, h, kw, kh)
+}
+
+// ------------------------------------------------------------ findContours
+
+/// `cv2.boundingRect` de un contorno: `(x, y, ancho, alto)`.
+pub(crate) type Caja = (i32, i32, i32, i32);
+
+/// `[cv2.boundingRect(c) for c in cv2.findContours(m, RETR_EXTERNAL,
+/// CHAIN_APPROX_SIMPLE)[0]]`, sin seguir los bordes.
+///
+/// No hace falta el algoritmo de Suzuki-Abe que usa OpenCV para lo que sale
+/// de aquí:
+///
+/// - Cada contorno exterior es el borde exterior de una mancha 8-conexa (el
+///   fondo va en 4-conectividad), y con `RETR_EXTERNAL` sólo salen las que
+///   no están dentro del agujero de otra: las que tocan el fondo exterior,
+///   que es la región 4-conexa de ceros unida al marco (OpenCV rodea la
+///   imagen de un píxel a 0, así que una mancha en el borde también cuenta).
+///   Una mancha dentro de un agujero está separada de ese fondo por la que
+///   la rodea: una curva 8-conexa cerrada corta el fondo 4-conexo.
+/// - El rectángulo del borde exterior es el de la mancha: el píxel más alto
+///   (o más bajo, o de más a la izquierda o a la derecha) tiene fuera un
+///   cero del fondo exterior, así que está en ese borde, y `CHAIN_APPROX_SIMPLE`
+///   sólo quita puntos intermedios de tramos rectos, nunca los extremos.
+/// - El orden: OpenCV encuentra cada borde exterior en el primer píxel de la
+///   mancha en orden de barrido (el de su izquierda es 0) y devuelve la lista
+///   al revés, del último encontrado al primero.
+pub(crate) fn contornos_externos(m: &[bool], w: usize, h: usize) -> Vec<Caja> {
+    let n = w * h;
+    if n == 0 {
+        return Vec::new();
+    }
+    // El fondo exterior: ceros 4-conexos con el marco.
+    let mut fuera = vec![false; n];
+    let mut pila: Vec<usize> = Vec::new();
+    let sembrar = |i: usize, fuera: &mut Vec<bool>, pila: &mut Vec<usize>| {
+        if !m[i] && !fuera[i] {
+            fuera[i] = true;
+            pila.push(i);
+        }
+    };
+    for x in 0..w {
+        sembrar(x, &mut fuera, &mut pila);
+        sembrar((h - 1) * w + x, &mut fuera, &mut pila);
+    }
+    for y in 0..h {
+        sembrar(y * w, &mut fuera, &mut pila);
+        sembrar(y * w + w - 1, &mut fuera, &mut pila);
+    }
+    while let Some(i) = pila.pop() {
+        let (x, y) = (i % w, i / w);
+        if x > 0 {
+            sembrar(i - 1, &mut fuera, &mut pila);
+        }
+        if x + 1 < w {
+            sembrar(i + 1, &mut fuera, &mut pila);
+        }
+        if y > 0 {
+            sembrar(i - w, &mut fuera, &mut pila);
+        }
+        if y + 1 < h {
+            sembrar(i + w, &mut fuera, &mut pila);
+        }
+    }
+    // Las manchas 8-conexas en orden de barrido de su primer píxel.
+    let mut visto = vec![false; n];
+    let mut out = Vec::new();
+    for inicio in 0..n {
+        if !m[inicio] || visto[inicio] {
+            continue;
+        }
+        visto[inicio] = true;
+        pila.push(inicio);
+        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+        let mut externa = false;
+        while let Some(i) = pila.pop() {
+            let (x, y) = (i % w, i / w);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            if !externa {
+                externa = x == 0
+                    || y == 0
+                    || x + 1 == w
+                    || y + 1 == h
+                    || fuera[i - 1]
+                    || fuera[i + 1]
+                    || fuera[i - w]
+                    || fuera[i + w];
+            }
+            for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                    let j = ny * w + nx;
+                    if m[j] && !visto[j] {
+                        visto[j] = true;
+                        pila.push(j);
+                    }
+                }
+            }
+        }
+        if externa {
+            out.push((x0 as i32, y0 as i32, (x1 - x0 + 1) as i32, (y1 - y0 + 1) as i32));
+        }
+    }
+    out.reverse();
+    out
+}
+
 // ------------------------------------------------------------ cv2.resize INTER_AREA
 
 /// `cvRound` y `saturate_cast<uchar>` de un `float`.
@@ -425,9 +585,7 @@ fn area_por_tablas(src: &[u8], w: usize, h: usize, cn: usize, (dw, dh): (usize, 
     out
 }
 
-/// La bilineal de punto fijo de `resizeGeneric_` con los pesos de INTER_AREA:
-/// `HResizeLinear<uchar, int, short, 2048>` y `VResizeLinear` con su
-/// redondeo (`((b0·(S0>>4))>>16) + ((b1·(S1>>4))>>16) + 2) >> 2`, saturado).
+/// La bilineal de punto fijo de `resizeGeneric_` con los pesos de INTER_AREA.
 fn area_bilineal(
     src: &[u8],
     w: usize,
@@ -437,9 +595,6 @@ fn area_bilineal(
     (esc_x, inv_x): (f64, f64),
     (esc_y, inv_y): (f64, f64),
 ) -> Vec<u8> {
-    const UNO: i32 = 2048;
-    let pesos = |f: f32| ((1.0f32 - f) * UNO as f32).round_ties_even() as i32;
-    let peso1 = |f: f32| (f * UNO as f32).round_ties_even() as i32;
     // `sx = floor(dx·escala)`, `fx = (dx+1) - (sx+1)·inv`, y de ahí su parte
     // fraccionaria (o 0 si no es positivo).
     let celda = |d: usize, esc: f64, inv: f64| -> (i64, f32) {
@@ -447,10 +602,62 @@ fn area_bilineal(
         let f = ((d + 1) as f64 - (s + 1) as f64 * inv) as f32;
         (s, if f <= 0.0 { 0.0 } else { f - f.floor() })
     };
+    bilineal_fija(src, w, h, cn, (dw, dh), |d| celda(d, esc_x, inv_x), |d| celda(d, esc_y, inv_y))
+}
+
+/// `cv2.resize(src, (dw, dh), interpolation=cv2.INTER_LINEAR)` de una imagen
+/// de 8 bits `w × h` con `cn` canales intercalados.
+///
+/// Lo de `cv::hal::resize` en OpenCV 4.13 (IPP no entra: su bilineal de 8
+/// bits no es exacta y OpenCV sólo la usa si se le deja):
+///
+/// - Mismo tamaño: una copia.
+/// - Reducir justo a la mitad en los dos ejes: es INTER_AREA por bloques
+///   (`resizeAreaFast_`).
+/// - El resto: la bilineal de punto fijo de `resizeGeneric_`, con
+///   `fx = (dx + 0,5)·escala − 0,5` en `float`.
+pub(crate) fn resize_lineal(src: &[u8], w: usize, h: usize, cn: usize, dw: usize, dh: usize) -> Vec<u8> {
+    assert!(w > 0 && h > 0 && cn > 0 && dw > 0 && dh > 0 && src.len() >= w * h * cn);
+    if (w, h) == (dw, dh) {
+        return src[..w * h * cn].to_vec();
+    }
+    let (esc_x, esc_y) = (1.0 / (dw as f64 / w as f64), 1.0 / (dh as f64 / h as f64));
+    let entera = |e: f64| (e - e.round_ties_even()).abs() < f64::EPSILON && e.round_ties_even() == 2.0;
+    if entera(esc_x) && entera(esc_y) {
+        return area_entera(src, w, cn, dw, dh, 2, 2);
+    }
+    let celda = |d: usize, esc: f64| -> (i64, f32) {
+        let f = ((d as f64 + 0.5) * esc - 0.5) as f32;
+        let s = f.floor();
+        (s as i64, f - s)
+    };
+    bilineal_fija(src, w, h, cn, (dw, dh), |d| celda(d, esc_x), |d| celda(d, esc_y))
+}
+
+/// La bilineal de punto fijo de `resizeGeneric_`, con la celda de origen
+/// `(s, f)` de cada columna y fila de destino: `HResizeLinear<uchar, int,
+/// short, 2048>` y `VResizeLinear` con su redondeo (`((b0·(S0>>4))>>16) +
+/// ((b1·(S1>>4))>>16) + 2) >> 2`, saturado).
+fn bilineal_fija(
+    src: &[u8],
+    w: usize,
+    h: usize,
+    cn: usize,
+    (dw, dh): (usize, usize),
+    celda_x: impl Fn(usize) -> (i64, f32),
+    celda_y: impl Fn(usize) -> (i64, f32),
+) -> Vec<u8> {
+    const UNO: i32 = 2048;
+    let pesos = |f: f32| ((1.0f32 - f) * UNO as f32).round_ties_even() as i32;
+    let peso1 = |f: f32| (f * UNO as f32).round_ties_even() as i32;
     let mut xmax = dw;
     let mut xs = Vec::with_capacity(dw);
     for dx in 0..dw {
-        let (mut sx, mut fx) = celda(dx, esc_x, inv_x);
+        let (mut sx, mut fx) = celda_x(dx);
+        if sx < 0 {
+            fx = 0.0;
+            sx = 0;
+        }
         if sx + 1 >= w as i64 {
             xmax = xmax.min(dx);
             if sx >= w as i64 - 1 {
@@ -477,7 +684,7 @@ fn area_bilineal(
     let fila_valida = |s: i64| s.clamp(0, h as i64 - 1) as usize;
     let mut out = vec![0u8; dw * dh * cn];
     for dy in 0..dh {
-        let (sy, fy) = celda(dy, esc_y, inv_y);
+        let (sy, fy) = celda_y(dy);
         let (b0, b1) = (pesos(fy), peso1(fy));
         let (r0, r1) = (horizontal(fila_valida(sy)), horizontal(fila_valida(sy + 1)));
         for (i, o) in out[dy * dw * cn..(dy + 1) * dw * cn].iter_mut().enumerate() {
@@ -771,6 +978,140 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// `cv2.resize(a, (dw, dh), interpolation=cv2.INTER_LINEAR)` con OpenCV
+    /// 4.13 sobre las mismas imágenes que [`resize_area_como_opencv`]:
+    /// reducir, ampliar, mezclado, un eje de un píxel, la mitad justa (que
+    /// OpenCV hace por área), el mismo tamaño y los recortes del minimapa en
+    /// 1440p (532×504 → 416×394) y 1080p (398×378 → 416×395).
+    #[test]
+    fn resize_lineal_como_opencv() {
+        let casos: [(usize, usize, usize, usize, Salida); 11] = [
+            (7, 5, 3, 2, Salida::Toda(&[82, 107, 107, 123, 25, 177, 147, 70, 94, 133, 104, 59, 101, 98, 117, 152, 141, 169])),
+            (4, 3, 9, 5, Salida::Huella(0x69d25073af2fb56b, [220, 112, 33, 225, 118, 52])),
+            (
+                5,
+                3,
+                7,
+                2,
+                Salida::Toda(&[
+                    95, 138, 105, 80, 129, 87, 96, 109, 71, 163, 76, 63, 125, 72, 27, 73, 114, 33, 25, 173, 59, 168, 158, 49, 98, 165, 87, 82,
+                    177, 91, 171, 195, 28, 195, 114, 140, 149, 99, 160, 77, 121, 125,
+                ]),
+            ),
+            (
+                3,
+                5,
+                2,
+                8,
+                Salida::Toda(&[
+                    190, 157, 220, 158, 150, 154, 186, 126, 169, 154, 148, 115, 181, 95, 106, 149, 148, 71, 183, 185, 128, 163, 185, 143, 131,
+                    170, 158, 148, 159, 163, 24, 50, 198, 103, 68, 131, 67, 119, 93, 79, 119, 119, 109, 182, 8, 64, 166, 112,
+                ]),
+            ),
+            (10, 10, 5, 5, Salida::Huella(0x98408a390d1edaf8, [102, 170, 162, 102, 131, 68])),
+            (
+                8,
+                6,
+                4,
+                3,
+                Salida::Toda(&[
+                    124, 94, 99, 87, 143, 93, 136, 100, 89, 154, 140, 78, 115, 97, 117, 109, 85, 121, 47, 87, 179, 147, 92, 100, 147, 86, 129,
+                    129, 102, 150, 191, 160, 111, 140, 118, 178,
+                ]),
+            ),
+            (1, 4, 3, 2, Salida::Toda(&[205, 97, 54, 205, 97, 54, 205, 97, 54, 118, 161, 61, 118, 161, 61, 118, 161, 61])),
+            (532, 504, 416, 394, Salida::Huella(0x23bca64b25d7453d, [177, 163, 48, 104, 199, 103])),
+            (398, 378, 416, 395, Salida::Huella(0xcc04a8bdd61a6533, [55, 15, 161, 191, 49, 244])),
+            (416, 394, 416, 394, Salida::Huella(0x3b6ed3f92cc503e7, [6, 66, 97, 247, 110, 170])),
+            (640, 600, 416, 390, Salida::Huella(0x72d4ed389cb539ca, [129, 147, 132, 96, 40, 125])),
+        ];
+        for (w, h, dw, dh, esperado) in casos {
+            let src = lcg(w * h * 3, (w * 1000 + h) as u64);
+            let r = resize_lineal(&src, w, h, 3, dw, dh);
+            match esperado {
+                Salida::Toda(v) => assert_eq!(r, v, "{w}x{h} -> {dw}x{dh}"),
+                Salida::Huella(f, inicio) => {
+                    assert_eq!(r[..6], inicio, "{w}x{h} -> {dw}x{dh}");
+                    assert_eq!(fnv(&r), f, "{w}x{h} -> {dw}x{dh}");
+                }
+            }
+        }
+    }
+
+    /// `erode`/`dilate` tal cual los define OpenCV, píxel a píxel: la ventana
+    /// del rectángulo con su ancla, recortada a la imagen.
+    fn morfologia_de_referencia(m: &[bool], w: usize, h: usize, kw: usize, kh: usize, todos: bool) -> Vec<bool> {
+        let (ax, ay) = (kw as i64 / 2, kh as i64 / 2);
+        (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as i64, (i / w) as i64);
+                let mut v = (y - ay..y - ay + kh as i64)
+                    .flat_map(|yy| (x - ax..x - ax + kw as i64).map(move |xx| (xx, yy)))
+                    .filter(|&(xx, yy)| xx >= 0 && yy >= 0 && xx < w as i64 && yy < h as i64)
+                    .map(|(xx, yy)| m[yy as usize * w + xx as usize]);
+                if todos { v.all(|b| b) } else { v.any(|b| b) }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn erosion_y_dilatacion_son_las_de_la_definicion() {
+        for (n, (m, w, h)) in aleatorias().into_iter().enumerate() {
+            for (kw, kh) in [(1, 1), (3, 3), (4, 1), (10, 1), (1, 8), (1, 5), (2, 3)] {
+                assert_eq!(erosion(&m, w, h, kw, kh), morfologia_de_referencia(&m, w, h, kw, kh, true), "erode {n} {kw}x{kh}");
+                assert_eq!(dilatacion(&m, w, h, kw, kh), morfologia_de_referencia(&m, w, h, kw, kh, false), "dilate {n} {kw}x{kh}");
+                let e = morfologia_de_referencia(&m, w, h, kw, kh, true);
+                assert_eq!(apertura(&m, w, h, kw, kh), morfologia_de_referencia(&e, w, h, kw, kh, false), "open {n} {kw}x{kh}");
+            }
+        }
+    }
+
+    /// Resultados apuntados de `cv2.findContours(.., RETR_EXTERNAL,
+    /// CHAIN_APPROX_SIMPLE)` + `boundingRect` (OpenCV 4.13): del último
+    /// encontrado al primero, sin la mancha dentro del aro, y las que sólo se
+    /// tocan en diagonal juntas.
+    #[test]
+    fn contornos_externos_como_opencv() {
+        let mut m = vec![false; 40 * 40];
+        let mut pinta = |x0: usize, x1: usize, y0: usize, y1: usize, v: bool| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    m[y * 40 + x] = v;
+                }
+            }
+        };
+        pinta(30, 35, 2, 5, true);
+        pinta(2, 6, 2, 5, true);
+        pinta(10, 15, 20, 25, true);
+        pinta(1, 4, 35, 38, true);
+        pinta(30, 38, 35, 38, true);
+        pinta(20, 30, 10, 20, true);
+        pinta(22, 28, 12, 18, false);
+        pinta(24, 26, 14, 16, true);
+        assert_eq!(
+            contornos_externos(&m, 40, 40),
+            [(30, 35, 8, 3), (1, 35, 3, 3), (10, 20, 5, 5), (20, 10, 10, 10), (30, 2, 5, 3), (2, 2, 4, 3)]
+        );
+        let (m, w, h) = mascara(&["#....#", ".#....", "......", "......", "......", ".....#"]);
+        assert_eq!(contornos_externos(&m, w, h), [(5, 5, 1, 1), (5, 0, 1, 1), (0, 0, 2, 2)]);
+        assert_eq!(contornos_externos(&[], 0, 0), []);
+    }
+
+    /// Paridad con `cv2.findContours` + `boundingRect`: `LR_CONTORNOS_OPENCV`
+    /// es un JSON `[{"w","h","m": "0101…","r": [[x, y, w, h], …]}]`.
+    #[test]
+    fn contornos_igual_que_opencv() {
+        let Ok(ruta) = std::env::var("LR_CONTORNOS_OPENCV") else { return };
+        let casos: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(ruta).unwrap()).unwrap();
+        for (n, c) in casos.iter().enumerate() {
+            let (w, h) = (c["w"].as_u64().unwrap() as usize, c["h"].as_u64().unwrap() as usize);
+            let m: Vec<bool> = c["m"].as_str().unwrap().bytes().map(|b| b == b'1').collect();
+            let r: Vec<Caja> = serde_json::from_value(c["r"].clone()).unwrap();
+            assert_eq!(contornos_externos(&m, w, h), r, "caso {n} ({w}x{h})");
+        }
+        println!("{} casos iguales", casos.len());
     }
 
     fn hex(s: &str) -> Vec<u8> {

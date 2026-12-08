@@ -10,9 +10,8 @@
 //! [`iniciar`] haya ido bien intenta cargar la DLL por su cuenta y, si falla,
 //! entra en pánico. Por eso [`cargar`] comprueba antes el entorno.
 //!
-//! De momento solo lo usan las pruebas: lo consumirán los ports de
-//! minimap_positions.py y yolo_backend.py.
-#![allow(dead_code)]
+//! Lo usa [`crate::minimap`] (el detector de iconos del minimapa); lo usará
+//! también el port de yolo_backend.py.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

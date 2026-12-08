@@ -1,7 +1,9 @@
 //! Las barras de vida sobre los campeones: dónde está cada uno en pantalla.
 //!
-//! Las lee `python_scripts/barras.py` en ventanas cortas del vídeo (ver su
-//! docstring) y quedan en `barras.json`. Se usan para dos cosas:
+//! Las lee [`leer_video`] en ventanas cortas del vídeo y quedan en
+//! `barras.json`. Es el port a Rust de `python_scripts/barras.py`, que se
+//! queda en el repositorio sólo para comprobar que los dos dan lo mismo.
+//! Se usan para dos cosas:
 //!
 //! - **La línea de fuego** de cada pelea que te empiezan ([`crate::golpes`]):
 //!   hacia dónde te movías respecto al rival más cercano cuando te llegó el
@@ -19,6 +21,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::cv::{cierre_horizontal, componentes, en_rango, Hsv};
 use crate::storage::MatchMetadata;
 
 pub const FICHERO: &str = "barras.json";
@@ -34,7 +37,7 @@ const DIRECTO_GRADOS: f64 = 3.0;
 /// Pérdida de vida del objetivo que cuenta como acierto.
 const ACIERTO: f64 = 0.03;
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 pub struct Bar {
     pub team: String,
     pub x: f64,
@@ -42,7 +45,7 @@ pub struct Bar {
     pub hp: f64,
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Serialize, Clone, Debug)]
 pub struct Frame {
     pub t: f64,
     pub bars: Vec<Bar>,
@@ -317,17 +320,297 @@ pub fn punteria(b: &Barras, m: &MatchMetadata) -> AimReport {
     r
 }
 
-fn script(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
-    let s = crate::cv_analyzer::resolve_resource(app, "python_scripts/barras.py")
-        .unwrap_or_else(|| std::path::Path::new("python_scripts/barras.py").to_path_buf());
-    s.exists().then_some(s)
+// ------------------------------------------------------------ lectura del vídeo
+//
+// Lo mismo que hacía `python_scripts/barras.py`, paso por paso y con los
+// mismos números: mismo ffmpeg por ventana, mismos umbrales y el mismo
+// `barras.json`. Las piezas de OpenCV (`cvtColor` a HSV, `inRange`,
+// `morphologyEx` y `connectedComponentsWithStats`) son las de [`crate::cv`].
+
+/// Alto del relleno de vida, en fracción del alto del vídeo (13 px en 1440p).
+const RELLENO: f64 = 0.009;
+/// Largo de la barra entera (127 px en 1440p).
+const BARRA: f64 = 0.088;
+/// Ancho de la caja del nivel (25 px en 1440p).
+const CAJA: f64 = 0.0175;
+/// De la barra al centro del campeón (los pies quedan más abajo; el centro
+/// del cuerpo es lo que importa para direcciones).
+const AL_CUERPO: f64 = 0.075;
+/// Fotogramas por segundo que se leen en cada ventana.
+const FPS: f64 = 10.0;
+
+/// Colores del relleno (HSV de OpenCV), medidos: tuya (45,180,220) BGR,
+/// aliada (202,139,43), rival (27,39,131)-(60,60,200). En este orden salen.
+const COLORES: [(&str, (Hsv, Hsv)); 3] = [
+    ("self", ([18, 150, 150], [30, 255, 255])),
+    ("ally", ([96, 150, 140], [106, 255, 255])),
+    ("enemy", ([0, 140, 90], [7, 255, 255])),
+];
+
+/// Los índices de un corte `[a:b]` de Python sobre `n` elementos: los
+/// negativos cuentan desde el final y todo se recorta a `0..n`.
+fn corte(a: i64, b: i64, n: usize) -> std::ops::Range<usize> {
+    let n = n as i64;
+    let ajusta = |i: i64| if i < 0 { (i + n).max(0) } else { i.min(n) };
+    let (a, b) = (ajusta(a), ajusta(b));
+    a as usize..b.max(a) as usize
+}
+
+/// `round(v, d)` de Python sobre un `float`: redondeo decimal exacto, al par
+/// en el empate. El formateo de Rust con precisión hace lo mismo.
+fn redondear(v: f64, d: usize) -> f64 {
+    format!("{v:.d$}").parse().unwrap_or(v)
+}
+
+/// `round(v, 3)` de NumPy sobre un `np.float64`: `rint(v * 1000) / 1000`, que
+/// no siempre coincide con el de Python (0,0005 da 0,0 y no 0,001).
+fn redondear_np_3(v: f64) -> f64 {
+    (v * 1000.0).round_ties_even() / 1000.0
+}
+
+/// `(cumple(p)).mean(axis=1).max()` sobre `hsv[filas, cols]`: la mejor fila.
+/// 0 si el trozo está vacío.
+fn mejor_fila(
+    hsv: &[Hsv],
+    w: usize,
+    filas: std::ops::Range<usize>,
+    cols: std::ops::Range<usize>,
+    cumple: impl Fn(Hsv) -> bool,
+) -> f64 {
+    if filas.is_empty() || cols.is_empty() {
+        return 0.0;
+    }
+    let n = cols.len() as f64;
+    filas
+        .map(|y| hsv[y * w + cols.start..y * w + cols.end].iter().filter(|p| cumple(**p)).count() as f64 / n)
+        .fold(f64::NEG_INFINITY, f64::max)
+}
+
+/// `np.median` de los V de `hsv[filas, cols]` (no vacío): con un número par
+/// de valores, la media de los dos centrales.
+fn mediana_v(hsv: &[Hsv], w: usize, filas: std::ops::Range<usize>, cols: std::ops::Range<usize>) -> f64 {
+    let mut cuenta = [0usize; 256];
+    let mut n = 0;
+    for y in filas {
+        for p in &hsv[y * w + cols.start..y * w + cols.end] {
+            cuenta[p[2] as usize] += 1;
+            n += 1;
+        }
+    }
+    // El valor en la posición `k` de los ordenados.
+    let en = |k: usize| {
+        let mut acum = 0;
+        for (v, c) in cuenta.iter().enumerate() {
+            acum += c;
+            if acum > k {
+                return v as f64;
+            }
+        }
+        255.0
+    };
+    if n % 2 == 1 {
+        en(n / 2)
+    } else {
+        (en(n / 2 - 1) + en(n / 2)) / 2.0
+    }
+}
+
+/// Las barras de campeón de un fotograma HSV `w × h`, ya sin duplicados.
+/// `x, y`: centro aproximado del campeón en píxeles del vídeo. `hp`: 0..1.
+fn barras_de(hsv: &[Hsv], w: usize, h: usize) -> Vec<Bar> {
+    let hf = h as f64;
+    let alto = RELLENO * hf;
+    let largo = BARRA * hf;
+    let caja = CAJA * hf;
+    // Las marcas negras de cada 100 de vida parten el relleno: se cierran.
+    let k = ((alto * 0.35) as i64).max(3) as usize;
+    let mut out: Vec<Bar> = Vec::new();
+    for (team, rango) in COLORES {
+        let m: Vec<bool> = hsv.iter().map(|p| en_rango(*p, rango)).collect();
+        let m = cierre_horizontal(&m, w, h, k);
+        for c in componentes(&m, w, h) {
+            let (x, y, cw, ch) = (c.x as i64, c.y as i64, c.ancho as i64, c.alto as i64);
+            let (cwf, chf) = (cw as f64, ch as f64);
+            if !(0.55 * alto <= chf && chf <= 1.35 * alto) || cwf > 1.08 * largo || (c.area as f64) < 0.5 * cwf * chf {
+                continue;
+            }
+            // La caja del nivel: oscura, con el número en blanco, justo a la izquierda.
+            let cx0 = (x as f64 - caja - 0.004 * hf) as i64;
+            let cx1 = (x as f64 - 0.002 * hf) as i64;
+            let cy0 = (y as f64 - 0.003 * hf) as i64;
+            let cy1 = ((y + ch) as f64 + 0.004 * hf) as i64;
+            if cx0 < 0 || cy0 < 0 || cy1 > h as i64 {
+                continue;
+            }
+            let (fy, fx) = (corte(cy0, cy1, h), corte(cx0, cx1, w));
+            if fy.is_empty() || fx.is_empty() {
+                continue;
+            }
+            let n = (fy.len() * fx.len()) as f64;
+            let (mut blancos, mut suma_v) = (0usize, 0u64);
+            for yy in fy {
+                for p in &hsv[yy * w + fx.start..yy * w + fx.end] {
+                    blancos += (p[2] > 190 && p[1] < 70) as usize;
+                    suma_v += p[2] as u64;
+                }
+            }
+            let blanco = blancos as f64 / n;
+            // Un "1" son pocos píxeles blancos: el mínimo es bajo a propósito.
+            if !(0.015..=0.45).contains(&blanco) || suma_v as f64 / n > 140.0 {
+                continue;
+            }
+            // El marco gris que rodea la barra entera, encima del relleno y
+            // entre la vida y el recurso. El texto azul del chat y la barra de
+            // maná del HUD pasaban todo lo anterior y no tienen marco.
+            // Medido en 1440p: una fila negra pegada al relleno y, tras ella,
+            // dos de gris (S < 30, V ~80-110). Se busca la mejor fila de gris
+            // por encima y por debajo, a menos de 0,004 del alto.
+            let x1 = (w as i64).min((x as f64 + largo) as i64);
+            let margen = ((0.004 * hf).round_ties_even() as i64).max(3);
+            let cols = corte(x, x1, w);
+            let gris = |p: Hsv| p[1] < 90 && p[2] > 25 && p[2] < 150;
+            // En 1080p no queda fila gris entre la vida y el recurso: lo que
+            // hay debajo es la barra de maná/energía, de color lleno (o su
+            // parte vacía, negra).
+            let recurso = |p: Hsv| (p[1] > 100 && p[2] > 80) || p[2] < 40;
+            let arriba = mejor_fila(hsv, w, corte((y - margen).max(0), y, h), cols.clone(), gris);
+            let debajo = corte(y + ch, y + ch + margen + 2, h);
+            let abajo = mejor_fila(hsv, w, debajo.clone(), cols.clone(), gris)
+                .max(0.8 * mejor_fila(hsv, w, debajo, cols, recurso));
+            if arriba.min(abajo) < 0.5 {
+                continue;
+            }
+            // Lo que falta de vida es negro. El indicador azul de cada clic de
+            // movimiento pasaba como una barra aliada casi vacía, con suelo a
+            // la derecha en vez de barra vacía.
+            if cwf < 0.85 * largo {
+                let (fy, fx) = (corte(y + 2, y + ch - 2, h), corte(x + cw + 2, x1, w));
+                if !fy.is_empty() && !fx.is_empty() && mediana_v(hsv, w, fy, fx) > 60.0 {
+                    continue;
+                }
+            }
+            // El borde derecho del relleno, en esa franja, da la vida: la
+            // última columna cuya media de la máscara (0/255) pasa de 127.
+            let (fy, fx) = (corte(y, y + ch, h), corte(x, (x as f64 + largo) as i64, w));
+            let filas = fy.len() as f64;
+            let ultima = fx.clone().rev().find(|&xx| {
+                (fy.clone().filter(|&yy| m[yy * w + xx]).count() * 255) as f64 / filas > 127.0
+            });
+            let hp = match ultima {
+                Some(xx) => {
+                    let v = (xx - fx.start + 1) as f64 / largo;
+                    if v < 1.0 {
+                        redondear_np_3(v)
+                    } else {
+                        1.0
+                    }
+                }
+                None => 0.0,
+            };
+            out.push(Bar {
+                team: team.to_string(),
+                x: redondear(x as f64 + largo / 2.0, 1),
+                y: redondear(y as f64 + AL_CUERPO * hf, 1),
+                hp,
+            });
+        }
+    }
+    // Un mismo campeón no puede dar dos barras: si dos caen encima, la más larga.
+    out.sort_by(|a, b| b.hp.total_cmp(&a.hp));
+    let mut finales: Vec<Bar> = Vec::new();
+    for b in out {
+        if finales.iter().all(|o| (b.x - o.x).abs() > 0.3 * largo || (b.y - o.y).abs() > 2.0 * alto) {
+            finales.push(b);
+        }
+    }
+    finales
+}
+
+/// Las claves en el orden en que las escribía el script.
+#[derive(Serialize)]
+struct BarrasJson {
+    v: u32,
+    width: i64,
+    height: i64,
+    frames: Vec<Frame>,
+}
+
+#[derive(Debug)]
+pub(crate) enum FalloLectura {
+    /// No se pudo lanzar ffmpeg.
+    Lanzar(std::io::Error),
+    /// Falló la lectura de los fotogramas o no se pudo escribir el resultado.
+    Leer(String),
+}
+
+/// Lee las barras de un vídeo `ancho × alto` en las `ventanas` (segundos de
+/// vídeo) y las deja en `salida`. Cada ventana es un ffmpeg con `-ss`; si uno
+/// falla, esa ventana no da fotogramas y se sigue, como en el script.
+/// Devuelve fotogramas leídos y barras en total.
+pub(crate) fn leer_video(
+    ffmpeg: &str,
+    video: &str,
+    ventanas: &[[f64; 2]],
+    salida: &std::path::Path,
+    ancho: i64,
+    alto: i64,
+) -> Result<(usize, usize), FalloLectura> {
+    if ancho <= 0 || alto <= 0 {
+        return Err(FalloLectura::Leer(format!("tamaño vacío ({ancho}x{alto})")));
+    }
+    let (w, h) = (ancho as usize, alto as usize);
+    let filtro = format!("fps={FPS:?}");
+    let mut frames = Vec::new();
+    let mut buf = Vec::new();
+    for &[t0, t1] in ventanas {
+        // `max(0.0, t0)` y `max(0.05, t1 - t0)` de Python: el primero si el
+        // segundo no es mayor.
+        let desde = if t0 > 0.0 { t0 } else { 0.0 };
+        let dur = if t1 - t0 > 0.05 { t1 - t0 } else { 0.05 };
+        let (ss, t) = (format!("{desde:.3}"), format!("{dur:.3}"));
+        let peticion = crate::frames::Peticion {
+            video,
+            loglevel: "error",
+            entrada: &["-ss", &ss],
+            filtro: None,
+            salida: &["-t", &t, "-vf", &filtro],
+            pixel: crate::frames::Pixel::Bgr24,
+            ancho: w,
+            alto: h,
+        };
+        let mut lector = crate::frames::Lector::lanzar(ffmpeg, &peticion, |_| {}).map_err(FalloLectura::Lanzar)?;
+        let mut k = 0usize;
+        loop {
+            match lector.siguiente(&mut buf) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(e) => return Err(FalloLectura::Leer(format!("leyendo fotogramas: {e}"))),
+            }
+            let hsv = crate::cv::imagen_a_hsv(&buf);
+            frames.push(Frame { t: redondear(desde + k as f64 / FPS, 3), bars: barras_de(&hsv, w, h) });
+            k += 1;
+        }
+        // Como el script, que no miraba el código de salida: lo leído vale.
+        if let Err(e) = lector.terminar() {
+            log::debug!("barras: esperando a ffmpeg: {e}");
+        }
+    }
+    let n = frames.len();
+    let n_barras = frames.iter().map(|f| f.bars.len()).sum();
+    let json = BarrasJson { v: 1, width: ancho, height: alto, frames };
+    let texto = serde_json::to_string(&json).map_err(|e| FalloLectura::Leer(e.to_string()))?;
+    let mut tmp = salida.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    std::fs::write(&tmp, texto).map_err(|e| FalloLectura::Leer(format!("escribiendo {}: {e}", tmp.display())))?;
+    std::fs::rename(&tmp, salida).map_err(|e| FalloLectura::Leer(format!("escribiendo {}: {e}", salida.display())))?;
+    Ok((n, n_barras))
 }
 
 /// ¿Se pueden leer las barras y aún no se ha hecho? Necesita el HUD leído:
 /// las ventanas salen de las peleas que te empezaron.
-pub fn falta(app: &tauri::AppHandle, match_id: &str) -> bool {
+pub fn falta(_app: &tauri::AppHandle, match_id: &str) -> bool {
     !ruta(match_id).exists()
-        && script(app).is_some()
         && crate::hud::ruta(match_id).exists()
         && crate::storage::get_match_metadata(match_id)
             .map(|m| std::path::Path::new(&m.video_path).exists())
@@ -339,44 +622,25 @@ pub fn procesar(app: &tauri::AppHandle, match_id: &str) -> Result<(), String> {
     if ruta(match_id).exists() {
         return Ok(());
     }
-    let script = script(app).ok_or("Esta instalación no trae el lector de barras.")?;
     let meta = crate::storage::get_match_metadata_con_estela(match_id).map_err(|_| "No se encuentra la partida.")?;
     let aperturas = crate::golpes::aperturas(match_id);
     let v = ventanas(&aperturas, &meta);
-    let dir = crate::storage::get_match_dir(match_id);
-    let fich_v = dir.join("barras_ventanas.json");
-    std::fs::write(&fich_v, serde_json::to_string(&v).unwrap_or_default()).map_err(|e| e.to_string())?;
     let ffmpeg = crate::proc::ffmpeg(app);
     let (w, h, _) = crate::proc::video_info(&ffmpeg, &meta.video_path).unwrap_or((1920.0, 1080.0, None));
-    let mut cmd = std::process::Command::new(crate::cv_analyzer::python_command(app));
-    cmd.arg(script)
-        .arg("--video")
-        .arg(&meta.video_path)
-        .arg("--salida")
-        .arg(ruta(match_id))
-        .arg("--ffmpeg")
-        .arg(&ffmpeg)
-        .arg("--wh")
-        .arg(format!("{}x{}", w as i64, h as i64))
-        .arg("--ventanas")
-        .arg(&fich_v);
-    crate::proc::hide_console(&mut cmd);
-    let salida = cmd.output();
-    let _ = std::fs::remove_file(&fich_v);
-    match salida {
-        Ok(o) if o.status.success() && ruta(match_id).exists() => Ok(()),
-        Ok(o) => {
-            log::warn!("barras: falló {match_id}: {}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or(""));
+    match leer_video(&ffmpeg, &meta.video_path, &v, &ruta(match_id), w as i64, h as i64) {
+        Ok((n, n_barras)) => {
+            log::info!("barras: {match_id}: {n} fotogramas en {} ventanas, {n_barras} barras", v.len());
+            Ok(())
+        }
+        Err(FalloLectura::Leer(e)) => {
+            log::warn!("barras: falló {match_id}: {e}");
             Err("No se pudieron leer las barras de vida.".into())
         }
-        Err(e) => Err(format!("No se pudo lanzar el lector de barras: {e}")),
+        Err(FalloLectura::Lanzar(e)) => Err(format!("No se pudo lanzar el lector de barras: {e}")),
     }
 }
 
 pub fn pendientes(app: &tauri::AppHandle) -> Vec<String> {
-    if script(app).is_none() {
-        return Vec::new();
-    }
     crate::storage::load_all_matches()
         .into_iter()
         .filter(|m| !m.is_vod && m.riot_match_id.is_some())
@@ -477,6 +741,89 @@ mod tests {
             std::fs::write(&f, serde_json::to_string(&v).unwrap()).unwrap();
             println!("{} {} ventanas", m.id, v.len());
         }
+    }
+
+    #[test]
+    fn cortes_como_python() {
+        assert_eq!(corte(2, 5, 10), 2..5);
+        assert_eq!(corte(8, 15, 10), 8..10);
+        assert_eq!(corte(5, 3, 10), 5..5);
+        // Un final negativo cuenta desde el final, como `a[2:-1]`.
+        assert_eq!(corte(2, -1, 10), 2..9);
+        assert_eq!(corte(-20, 3, 10), 0..3);
+    }
+
+    #[test]
+    fn redondeos_de_python_y_de_numpy() {
+        // `round` de Python: decimal exacto, al par en el empate.
+        assert_eq!(redondear(100.25, 1), 100.2);
+        assert_eq!(redondear(147.52, 1), 147.5);
+        assert_eq!(redondear(0.1 + 0.2, 3), 0.3);
+        // `round` de NumPy: `rint(v * 1000) / 1000`.
+        assert_eq!(redondear_np_3(0.0005), 0.0);
+        assert_eq!(redondear_np_3(0.0025), 0.002);
+        assert_eq!(redondear_np_3(0.0055), 0.006);
+        assert_eq!(redondear(0.0055, 3), 0.005);
+    }
+
+    #[test]
+    fn mediana_como_numpy() {
+        let hsv: Vec<Hsv> = [10u8, 70, 50, 200].iter().map(|v| [0, 0, *v]).collect();
+        assert_eq!(mediana_v(&hsv, 4, 0..1, 0..4), 60.0);
+        assert_eq!(mediana_v(&hsv, 4, 0..1, 0..3), 50.0);
+    }
+
+    /// Un fotograma 400×1080 con tu barra: relleno amarillo con una marca negra
+    /// de las de cada 100 de vida, la parte vacía en negro, el marco gris y la
+    /// caja del nivel con su número. Al lado, una aliada igual pero sin marco.
+    #[test]
+    fn lee_una_barra_de_un_fotograma() {
+        let (w, h) = (400usize, 1080usize);
+        let mut fr = vec![0u8; w * h * 3];
+        let mut pinta = |x0: usize, y0: usize, bw: usize, bh: usize, bgr: [u8; 3]| {
+            for y in y0..y0 + bh {
+                for x in x0..x0 + bw {
+                    fr[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&bgr);
+                }
+            }
+        };
+        // Fondo de suelo, ni negro ni gris.
+        pinta(0, 0, w, h, [40, 90, 60]);
+        // Tuya en (100, 500), 60 de 95 px llenos.
+        pinta(100, 496, 100, 4, [100, 100, 100]);
+        pinta(100, 510, 100, 6, [100, 100, 100]);
+        pinta(100, 500, 100, 10, [0, 0, 0]);
+        pinta(100, 500, 60, 10, [45, 180, 220]);
+        pinta(130, 500, 1, 10, [0, 0, 0]);
+        pinta(76, 496, 24, 18, [20, 20, 20]);
+        pinta(85, 500, 3, 8, [255, 255, 255]);
+        // Aliada en (100, 800) sin marco ni caja: no pasa.
+        pinta(100, 800, 60, 10, [202, 139, 43]);
+        let hsv = crate::cv::imagen_a_hsv(&fr);
+        let b = barras_de(&hsv, w, h);
+        // x = 100 + 95,04/2; y = 500 + 0,075·1080; hp = 60/95,04.
+        assert_eq!(b, [bar("self", 147.5, 581.0, 0.631)]);
+    }
+
+    /// Lee un vídeo con el lector de Rust, para compararlo con el script:
+    /// `LR_BARRAS_VIDEO`, `LR_BARRAS_VENTANAS` (el JSON `[[t0, t1], …]`),
+    /// `LR_BARRAS_SALIDA`, `LR_BARRAS_WH` ("2560x1440") y `LR_FFMPEG`.
+    #[test]
+    fn barras_de_un_video() {
+        let (Ok(video), Ok(ventanas), Ok(salida), Ok(wh), Ok(ffmpeg)) = (
+            std::env::var("LR_BARRAS_VIDEO"),
+            std::env::var("LR_BARRAS_VENTANAS"),
+            std::env::var("LR_BARRAS_SALIDA"),
+            std::env::var("LR_BARRAS_WH"),
+            std::env::var("LR_FFMPEG"),
+        ) else {
+            return;
+        };
+        let v: Vec<[f64; 2]> = serde_json::from_str(&std::fs::read_to_string(ventanas).unwrap()).unwrap();
+        let (w, h) = wh.split_once('x').unwrap();
+        let r = leer_video(&ffmpeg, &video, &v, std::path::Path::new(&salida), w.parse().unwrap(), h.parse().unwrap());
+        println!("{r:?}");
+        assert!(r.is_ok());
     }
 
     #[test]

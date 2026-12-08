@@ -33,6 +33,7 @@ mod hud;
 mod golpes;
 mod franja;
 mod frames;
+mod cv;
 mod oleadas;
 mod barras;
 mod clics;

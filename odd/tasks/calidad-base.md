@@ -11,6 +11,9 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - S5 (point 3, i18n.ts): "`i18n.ts` → un JSON por idioma y por feature". Agreed shape: split the ES dictionary into files under `src/core/i18n/` by its existing sections, merged synchronously in the original order (no lazy loading: that would change behavior). `src/core/i18n.ts` keeps its exact public exports so no importer changes. The merged dictionary is identical (same keys, values and override order) to the one before.
 - S6 (point 3, index.css): "`index.css` → que cada feature tenga su CSS". Agreed shape: split `src/index.css` by its section banners into `src/styles/*.css`; `index.css` becomes the ordered `@import` list so the cascade order is unchanged. The built CSS (`npx vite build`) is identical before and after.
 - S7 (point 1, T5 pilot): "Pasar la inferencia de los `.onnx` a Rust con el crate `ort` ... Se puede migrar script por script (`barras.py`, `camera_snaps.py`, minimapa…), dejando cada uno detrás de la misma interfaz Rust. Así nunca se rompe todo a la vez." Pilot agreed from the explorer map: port `python_scripts/oleadas.py` to Rust (raw-frame ffmpeg reader + color masks + connected components), same JSON output, proven by a parity test against the Python script on the same input.
+- S8 (T5 full): user chose "Todo, hasta sacar Python del instalador": port barras, hud_vida, minimap_positions (ort), camera_snaps, yolo_backend, analyzer; then drop python-runtime from tauri.conf.json and release.yml. Each port proven by byte-identical JSON vs the Python script on the same input, like the T5a pilot.
+- S9 (T6): user chose "Agregar telemetría opcional" — anonymous screen-open counter, with the user's consent, to decide which features to trim.
+- S10 (T7): user chose "Releases semanales + canal beta".
 - S3 (order): "Mi orden sugerido: 5 → 2 → 3 → 1 → 4 → 6" — user: "me gusta el orden".
 
 ## Tasks
@@ -22,7 +25,10 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - T4b [S5] worker — split i18n.ts (2554 entries byte-identical; tools/i18n_huecos.py adapted). commit: 3a285fa
 - T4c [S6] worker — split index.css (17 built CSS files byte-identical). commit: 4a5b0ce
 - T5a [S7] worker — pilot: oleadas.py → Rust; JSON byte-identical to Python on 2 synthetic videos, HSV identical to OpenCV on all 16.7M colors, cargo test 406 passed. commit: feat(oleadas)
-- T5 [S3] later — remaining scripts: barras, hud_vida, minimap_positions (ort), camera_snaps, yolo_backend, analyzer. Explorer estimate 4-7 weeks total; Python can only leave the installer once all are ported.
+- T5b [S8] worker — barras.py → Rust; shared OpenCV-exact helpers moved to src-tauri/src/cv.rs; JSON byte-identical on 4 videos; cargo test 415 passed. Release speed: Rust 12.5 s vs Python 9.7 s on 130 frames 1440p (slower). commit: feat(barras)
+- T5p [S8] worker — make cv.rs/barras/oleadas at least as fast as Python, parity kept. commit: pending
+- T5c [S8] worker — hud_vida.py → Rust. commit: pending
+- T5 [S8] later — remaining scripts: barras, hud_vida, minimap_positions (ort), camera_snaps, yolo_backend, analyzer. Explorer estimate 4-7 weeks total; Python can only leave the installer once all are ported.
 - T6 [S3] later — trim features / real-match regression corpus.
 - T7 [S3] later — release cadence + beta channel.
 
@@ -35,3 +41,4 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - L6: T3 native review blocked: no model configured for review-risk/review-resilience (user's global config). Independent verify passed.
 - L3: Working tree had the user's own uncommitted Tailwind changes (package.json, package-lock.json, vite.config.ts) — they are not part of these commits.
 - L7: First pilot worker crashed (Windows 0xC0000409, infra) after writing the port; a second worker reviewed and proved it without changes.
+- L8 (user): Python → Rust: "Todo, hasta sacar Python del instalador"; features: "Agregar telemetría opcional"; releases: "Releases semanales + canal beta".

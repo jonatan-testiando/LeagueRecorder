@@ -31,6 +31,9 @@
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+use crate::cv::Componente;
+use crate::cv::{bgr_a_hsv, componentes, en_rango, Hsv};
 use crate::gank::Lane;
 use crate::riot_api::{MatchDto, TimelineDto};
 
@@ -453,14 +456,13 @@ pub fn ruta(match_id: &str) -> std::path::PathBuf {
 // Lo mismo que hacía `python_scripts/oleadas.py`, paso por paso y con los
 // mismos números: mismo ffmpeg, mismos umbrales y el mismo `oleadas.json`.
 // Las tres piezas de OpenCV que usaba (`cvtColor` a HSV, `inRange` y
-// `connectedComponentsWithStats`) están hechas a mano abajo, con su aritmética.
+// `connectedComponentsWithStats`) están hechas a mano en [`crate::cv`], con
+// su aritmética.
 
 const MAPA: f64 = 14870.0;
 
 /// Diámetro de un súbdito en fracción del ancho del minimapa (10 px de 532 en 1440p).
 const PUNTO: f64 = 0.0188;
-
-type Hsv = [u8; 3];
 
 /// Colores medidos en el minimapa (HSV de OpenCV, tono 0..180): azul
 /// (206,147,74) BGR, tono 104 (las torres aliadas son 97-98: se quedan fuera
@@ -469,99 +471,6 @@ type Hsv = [u8; 3];
 const AZUL: (Hsv, Hsv) = ([100, 120, 140], [112, 235, 255]);
 const ROJO_1: (Hsv, Hsv) = ([0, 140, 100], [7, 255, 255]);
 const ROJO_2: (Hsv, Hsv) = ([172, 140, 100], [180, 255, 255]);
-
-const HSV_SHIFT: i32 = 12;
-
-/// Las tablas de `RGB2HSV_b` de OpenCV: `saturate_cast<int>` redondea al par.
-fn tablas_hsv() -> &'static ([i32; 256], [i32; 256]) {
-    static T: std::sync::OnceLock<([i32; 256], [i32; 256])> = std::sync::OnceLock::new();
-    T.get_or_init(|| {
-        let (mut s, mut h) = ([0i32; 256], [0i32; 256]);
-        for i in 1..256 {
-            s[i] = ((255 << HSV_SHIFT) as f64 / i as f64).round_ties_even() as i32;
-            h[i] = ((180 << HSV_SHIFT) as f64 / (6.0 * i as f64)).round_ties_even() as i32;
-        }
-        (s, h)
-    })
-}
-
-/// `cv2.cvtColor(.., COLOR_BGR2HSV)` de un píxel de 8 bits: H en 0..180, con
-/// la aritmética entera de OpenCV (no la fórmula en coma flotante).
-fn bgr_a_hsv(b: u8, g: u8, r: u8) -> Hsv {
-    let (t_s, t_h) = tablas_hsv();
-    let (b, g, r) = (b as i32, g as i32, r as i32);
-    let v = b.max(g).max(r);
-    let diff = v - b.min(g).min(r);
-    let vr = if v == r { -1 } else { 0 };
-    let vg = if v == g { -1 } else { 0 };
-    let s = (diff * t_s[v as usize] + (1 << (HSV_SHIFT - 1))) >> HSV_SHIFT;
-    let h = (vr & (g - b)) + (!vr & ((vg & (b - r + 2 * diff)) + (!vg & (r - g + 4 * diff))));
-    let mut h = (h * t_h[diff as usize] + (1 << (HSV_SHIFT - 1))) >> HSV_SHIFT;
-    if h < 0 {
-        h += 180;
-    }
-    [h as u8, s as u8, v as u8]
-}
-
-/// `cv2.inRange`: los dos extremos entran.
-fn en_rango(p: Hsv, (lo, hi): (Hsv, Hsv)) -> bool {
-    (0..3).all(|i| lo[i] <= p[i] && p[i] <= hi[i])
-}
-
-/// Las estadísticas de `connectedComponentsWithStats` de una mancha.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Componente {
-    x: i32,
-    y: i32,
-    ancho: i32,
-    alto: i32,
-    area: i32,
-}
-
-/// Manchas de una máscara con 8-conectividad, sin el fondo, en el orden de las
-/// etiquetas de OpenCV. Su algoritmo (Spaghetti, y antes BBDT) recorre la
-/// imagen en bloques de 2×2 y numera cada mancha por el primer bloque en que
-/// aparece; aquí se ordena por lo mismo. El orden importa: es el de los
-/// puntos en `oleadas.json`.
-fn componentes(m: &[bool], w: usize, h: usize) -> Vec<Componente> {
-    let mut visto = vec![false; w * h];
-    let mut pila = Vec::new();
-    let mut out: Vec<(usize, Componente)> = Vec::new();
-    let bloques_fila = w.div_ceil(2);
-    for inicio in 0..w * h {
-        if !m[inicio] || visto[inicio] {
-            continue;
-        }
-        visto[inicio] = true;
-        pila.push(inicio);
-        let (mut x0, mut y0, mut x1, mut y1, mut area, mut bloque) = (w, h, 0, 0, 0, usize::MAX);
-        while let Some(i) = pila.pop() {
-            let (x, y) = (i % w, i / w);
-            area += 1;
-            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
-            bloque = bloque.min((y / 2) * bloques_fila + x / 2);
-            for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
-                for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
-                    let j = ny * w + nx;
-                    if m[j] && !visto[j] {
-                        visto[j] = true;
-                        pila.push(j);
-                    }
-                }
-            }
-        }
-        let c = Componente {
-            x: x0 as i32,
-            y: y0 as i32,
-            ancho: (x1 - x0 + 1) as i32,
-            alto: (y1 - y0 + 1) as i32,
-            area,
-        };
-        out.push((bloque, c));
-    }
-    out.sort_by_key(|(b, _)| *b);
-    out.into_iter().map(|(_, c)| c).collect()
-}
 
 /// Centros de súbdito de una máscara de color, en píxeles del recorte.
 ///

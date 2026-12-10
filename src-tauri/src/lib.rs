@@ -66,6 +66,7 @@ mod winprob;
 mod winsys;
 mod visibilidad;
 mod zonas;
+mod yolo;
 
 use commands::{
     add_error_event, delete_error_event, delete_match, delete_match_videos, delete_matches, edit_error_event, export_clip,

@@ -3,6 +3,7 @@
 //! (comprobado contra OpenCV 4.13, el del runtime empaquetado).
 //!
 //! - [`bgr_a_hsv`]: `cv2.cvtColor(.., COLOR_BGR2HSV)` de 8 bits.
+//! - [`bgr_a_gris`]: `cv2.cvtColor(.., COLOR_BGR2GRAY)` de 8 bits.
 //! - [`en_rango`]: `cv2.inRange`; [`clasificar`] hace varios a la vez sobre
 //!   una imagen BGR sin guardar su HSV.
 //! - [`componentes`]: `cv2.connectedComponentsWithStats(.., 8)`.
@@ -20,8 +21,8 @@
 //!   `cv2.phaseCorrelate`, con una DFT propia ([`Fft`]) en `f64`: estas dos
 //!   coinciden con tolerancia, no bit a bit (S8).
 //!
-//! Las usan [`crate::oleadas`], [`crate::barras`], [`crate::hud`] y
-//! [`crate::minimap`].
+//! Las usan [`crate::oleadas`], [`crate::barras`], [`crate::hud`],
+//! [`crate::minimap`] y [`crate::camera_snaps`].
 
 pub(crate) type Hsv = [u8; 3];
 
@@ -62,6 +63,14 @@ fn hsv_con(t_s: &[i32; 256], t_h: &[i32; 256], b: u8, g: u8, r: u8) -> Hsv {
         h += 180;
     }
     [h as u8, s as u8, v as u8]
+}
+
+/// `cv2.cvtColor(.., COLOR_BGR2GRAY)` de un píxel de 8 bits: la aritmética
+/// entera de `RGB2Gray<uchar>` (coeficientes de 15 bits redondeados), no la
+/// fórmula en coma flotante. Igual que cv2 en los 16,7 M colores.
+#[inline(always)]
+pub(crate) fn bgr_a_gris(b: u8, g: u8, r: u8) -> u8 {
+    ((b as u32 * 3735 + g as u32 * 19235 + r as u32 * 9798 + (1 << 14)) >> 15) as u8
 }
 
 /// El HSV del píxel `i` de una imagen BGR.
@@ -703,8 +712,8 @@ fn bilineal_fija(
 // Lo que necesita `camera_snaps` (`cv2.createHanningWindow` y
 // `cv2.phaseCorrelate`). OpenCV hace la DFT en `float` con su propio
 // algoritmo; aquí va en `f64`, así que el resultado coincide con tolerancia,
-// no bit a bit (S8). Hasta que lo use `camera_snaps` solo lo usan los tests:
-// de ahí los `allow(dead_code)`.
+// no bit a bit (S8). `fft_2d` y `Fft::transformar` solo los usan los tests:
+// de ahí sus `allow(dead_code)`.
 
 /// Un número complejo en `f64`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -804,7 +813,7 @@ impl Fft {
     }
 
     /// La DFT de `e` en `s` (los dos de largo `n`).
-    #[allow(dead_code)] // la usará `camera_snaps`
+    #[allow(dead_code)] // solo los tests
     pub(crate) fn transformar(&self, e: &[Complejo], s: &mut [Complejo], inversa: bool) {
         assert!(e.len() == self.n && s.len() == self.n);
         if inversa {
@@ -950,7 +959,7 @@ fn fft_2d_con(datos: &mut [Complejo], filas: &Fft, columnas: &Fft, inversa: bool
 
 /// DFT 2-D en el sitio, sin normalizar (como `cv2.dft`/`cv2.idft` sin
 /// `DFT_SCALE`, con salida compleja completa).
-#[allow(dead_code)] // la usará `camera_snaps`
+#[allow(dead_code)] // solo los tests
 pub(crate) fn fft_2d(datos: &mut [Complejo], ancho: usize, alto: usize, inversa: bool) {
     fft_2d_con(datos, &Fft::nueva(ancho), &Fft::nueva(alto), inversa);
 }
@@ -978,7 +987,6 @@ pub(crate) fn tam_dft_optimo(n: usize) -> usize {
 /// `j` vale `sqrt(wr(i)·wc(j))` con `w(k) = 0.5·(1 - cos(2πk/(n-1)))`, el
 /// producto en `f64` redondeado a `f32` y la raíz en `f32`. Como OpenCV, pide
 /// `ancho > 1` y `alto > 1` (con 1 la fórmula divide por cero).
-#[allow(dead_code)] // la usará `camera_snaps`
 pub(crate) fn ventana_hann(ancho: usize, alto: usize) -> Vec<f32> {
     assert!(ancho > 1 && alto > 1, "createHanningWindow pide al menos 2×2");
     let w = |k: usize, n: usize| 0.5 * (1.0 - (2.0 * std::f64::consts::PI / (n - 1) as f64 * k as f64).cos());
@@ -1002,7 +1010,6 @@ pub(crate) fn ventana_hann(ancho: usize, alto: usize) -> Vec<f32> {
 /// máximo en orden de filas, y el centroide ponderado en su vecindad 5×5
 /// recortada al borde (sin dar la vuelta). La respuesta es la suma de esa
 /// vecindad / `(N·M)`; el desplazamiento, `(N/2, M/2) - centroide`.
-#[allow(dead_code)] // la usará `camera_snaps`
 pub(crate) fn fase_correlacion(
     a: &[f32],
     b: &[f32],
@@ -1117,6 +1124,15 @@ mod tests {
 
     fn texto(m: &[bool], w: usize) -> Vec<String> {
         m.chunks(w).map(|f| f.iter().map(|&b| if b { '#' } else { '.' }).collect()).collect()
+    }
+
+    #[test]
+    fn gris_como_cv2() {
+        // `cv2.cvtColor(.., COLOR_BGR2GRAY)` apuntado de OpenCV 4.13 (la
+        // fórmula coincide con cv2 en los 16,7 M colores).
+        let px = [[10, 200, 30], [255, 255, 255], [1, 2, 3], [0, 0, 255], [0, 0, 0]];
+        let g: Vec<u8> = px.iter().map(|p| bgr_a_gris(p[0], p[1], p[2])).collect();
+        assert_eq!(g, [128, 255, 2, 76, 0]);
     }
 
     #[test]

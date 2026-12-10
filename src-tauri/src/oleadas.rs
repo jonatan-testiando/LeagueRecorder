@@ -700,8 +700,8 @@ pub fn procesar(app: &tauri::AppHandle, match_id: &str) -> Result<(), String> {
     }
     let ffmpeg = crate::proc::ffmpeg(app);
     let (w, h, _) = crate::proc::video_info(&ffmpeg, &meta.video_path).unwrap_or((1920.0, 1080.0, None));
-    // Un recorte que no vale se cambia por el fijo, como hacía el script con
-    // el que no le llegaba (`minimap::pasar_rect`).
+    // Un recorte que no vale se cambia por el fijo, como hacía el script
+    // cuando no le llegaba uno válido.
     let rect = crate::minimap::rect_de(&meta);
     let rect = if crate::minimap::rect_valido(rect) {
         rect

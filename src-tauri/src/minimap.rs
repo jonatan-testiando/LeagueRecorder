@@ -70,12 +70,9 @@ pub type Rect = (f64, f64, f64, f64);
 /// a la derecha, 2560×1440). Igual que `MINIMAPA` en `camera_input.rs`.
 pub const RECT_FIJO: Rect = (0.787, 0.995, 0.622, 0.972);
 
-/// Variable con la que los scripts reciben el recorte, `x0,x1,y0,y1`. Sin
-/// ella, o si no vale, usan [`RECT_FIJO`] (`rect_minimapa` en cada script).
-pub const RECT_ENV: &str = "LR_MINIMAP_RECT";
-
 /// Cuatro números finitos dentro del fotograma, con `x0 < x1` y `y0 < y1`. La
-/// misma regla que aplican los scripts.
+/// misma regla que aplicaban los scripts (`rect_minimapa`); uno que no la
+/// cumple se cambia por [`RECT_FIJO`].
 pub fn rect_valido(r: Rect) -> bool {
     let (x0, x1, y0, y1) = r;
     [x0, x1, y0, y1].iter().all(|v| v.is_finite())
@@ -142,8 +139,8 @@ pub fn rect_medido(cabecera: &str) -> Option<Rect> {
 /// [`RECT_FIJO`] salvo el último bit, y [`crate::camera_input::mismo_rect`]
 /// no los separa: esas partidas no se vuelven a medir.
 pub fn mismo_recorte(cabecera: &str, rect: Rect) -> bool {
-    // Un recorte que no vale no llega a los scripts (`pasar_rect`) y miden con
-    // el fijo: compararlo tal cual pediría volver a medir en cada pasada.
+    // Con un recorte que no vale se mide con el fijo: compararlo tal cual
+    // pediría volver a medir en cada pasada.
     let rect = if rect_valido(rect) { rect } else { RECT_FIJO };
     rect_medido(cabecera).is_some_and(|r| crate::camera_input::mismo_rect(r, rect))
 }
@@ -158,18 +155,6 @@ pub fn medido_con_su_recorte(ruta: &Path, match_id: &str) -> bool {
     match crate::storage::metadata_ligera(match_id) {
         Some(meta) => mismo_recorte(&cab, rect_de(&meta)),
         None => true,
-    }
-}
-
-/// Pasa el recorte a un script de Python en [`RECT_ENV`]. Es el único sitio
-/// que la fija: así todos los scripts de una partida miran el mismo trozo.
-pub fn pasar_rect(cmd: &mut std::process::Command, r: Rect) {
-    if rect_valido(r) {
-        // `{}` de f64 es la escritura más corta que vuelve al mismo número:
-        // Python lee exactamente el mismo recorte.
-        cmd.env(RECT_ENV, format!("{},{},{},{}", r.0, r.1, r.2, r.3));
-    } else {
-        log::warn!("minimapa: recorte no válido {r:?}; los scripts usarán el fijo");
     }
 }
 
@@ -2164,25 +2149,6 @@ mod tests {
         assert!(!rect_valido((0.7, 0.8, 0.6, 0.6)));
         assert!(!rect_valido((f64::NAN, 0.8, 0.6, 0.9)));
         assert!(!rect_valido((0.5, 1.2, 0.6, 0.9)));
-        let valor = |c: &std::process::Command| {
-            c.get_envs()
-                .find(|(k, _)| *k == RECT_ENV)
-                .and_then(|(_, v)| v)
-                .map(|v| v.to_string_lossy().to_string())
-        };
-        let mut cmd = std::process::Command::new("python");
-        pasar_rect(&mut cmd, RECT_FIJO);
-        // Lo que lee `rect_minimapa` en los scripts: el mismo número, sin redondeos.
-        assert_eq!(valor(&cmd).as_deref(), Some("0.787,0.995,0.622,0.972"));
-        let r = (0.1 / 3.0, 0.2, 0.6, 0.97);
-        let mut cmd = std::process::Command::new("python");
-        pasar_rect(&mut cmd, r);
-        let v: Vec<f64> = valor(&cmd).unwrap().split(',').map(|s| s.parse().unwrap()).collect();
-        assert_eq!(v, vec![r.0, r.1, r.2, r.3]);
-        // Uno roto no se pasa: el script se queda con el fijo.
-        let mut cmd = std::process::Command::new("python");
-        pasar_rect(&mut cmd, (0.9, 0.8, 0.6, 0.9));
-        assert_eq!(valor(&cmd), None);
     }
 
     #[test]

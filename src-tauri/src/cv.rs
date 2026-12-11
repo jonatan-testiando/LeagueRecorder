@@ -6,7 +6,10 @@
 //! - [`bgr_a_gris`]: `cv2.cvtColor(.., COLOR_BGR2GRAY)` de 8 bits.
 //! - [`en_rango`]: `cv2.inRange`; [`clasificar`] hace varios a la vez sobre
 //!   una imagen BGR sin guardar su HSV.
-//! - [`componentes`]: `cv2.connectedComponentsWithStats(.., 8)`.
+//! - [`componentes`]: `cv2.connectedComponentsWithStats(.., 8)`;
+//!   [`componentes_etiquetas`] también da su imagen de etiquetas.
+//! - [`desplazar`]: `cv2.warpAffine` de una traslación (`INTER_LINEAR`,
+//!   `BORDER_REPLICATE`).
 //! - [`cierre_horizontal`]: `cv2.morphologyEx(.., MORPH_CLOSE, k)` con
 //!   `k = getStructuringElement(MORPH_RECT, (ancho, 1))`.
 //! - [`resize_area`]: `cv2.resize(.., interpolation=INTER_AREA)` de 8 bits.
@@ -22,7 +25,7 @@
 //!   coinciden con tolerancia, no bit a bit (S8).
 //!
 //! Las usan [`crate::oleadas`], [`crate::barras`], [`crate::hud`],
-//! [`crate::minimap`] y [`crate::camera_snaps`].
+//! [`crate::minimap`], [`crate::camera_snaps`] y [`crate::yolo`].
 
 pub(crate) type Hsv = [u8; 3];
 
@@ -153,6 +156,18 @@ pub(crate) struct Componente {
 /// encima, en 8-conectividad), sin recorrer píxel a píxel cada mancha. Dos
 /// manchas no pueden empezar en el mismo bloque de 2×2: sus píxeles se tocan.
 pub(crate) fn componentes(m: &[bool], w: usize, h: usize) -> Vec<Componente> {
+    componentes_con(m, w, h, None)
+}
+
+/// [`componentes`] y la imagen de etiquetas de `connectedComponentsWithStats`
+/// (`w × h`, 0 el fondo y `k + 1` la mancha `k` de la lista).
+pub(crate) fn componentes_etiquetas(m: &[bool], w: usize, h: usize) -> (Vec<Componente>, Vec<u32>) {
+    let mut etiquetas = Vec::new();
+    let c = componentes_con(m, w, h, Some(&mut etiquetas));
+    (c, etiquetas)
+}
+
+fn componentes_con(m: &[bool], w: usize, h: usize, etiquetas: Option<&mut Vec<u32>>) -> Vec<Componente> {
     #[derive(Clone, Copy)]
     struct Acum {
         x0: usize,
@@ -184,6 +199,9 @@ pub(crate) fn componentes(m: &[bool], w: usize, h: usize) -> Vec<Componente> {
     // Tramos `[inicio, fin)` con su etiqueta, de la fila anterior y de esta.
     let mut antes: Vec<(usize, usize, usize)> = Vec::new();
     let mut ahora: Vec<(usize, usize, usize)> = Vec::new();
+    // Todos los tramos `(y, inicio, fin, etiqueta)`, si se piden las etiquetas.
+    let quiere = etiquetas.is_some();
+    let mut tramos: Vec<(usize, usize, usize, usize)> = Vec::new();
     for (y, fila) in m.chunks_exact(w.max(1)).take(h).enumerate() {
         ahora.clear();
         let (mut x, mut j) = (0, 0);
@@ -217,6 +235,9 @@ pub(crate) fn componentes(m: &[bool], w: usize, h: usize) -> Vec<Componente> {
             let tramo = Acum { x0: s, y0: y, x1: e - 1, y1: y, area: e - s, bloque: (y / 2) * bloques_fila + s / 2 };
             junta(&mut acum[et], &tramo);
             ahora.push((s, e, et));
+            if quiere {
+                tramos.push((y, s, e, et));
+            }
             if x >= w {
                 break;
             }
@@ -230,7 +251,7 @@ pub(crate) fn componentes(m: &[bool], w: usize, h: usize) -> Vec<Componente> {
             junta(&mut acum[r], &a);
         }
     }
-    let mut out: Vec<(usize, Componente)> = (0..padre.len())
+    let mut out: Vec<(usize, usize, Componente)> = (0..padre.len())
         .filter(|&i| padre[i] == i)
         .map(|i| {
             let a = acum[i];
@@ -241,11 +262,22 @@ pub(crate) fn componentes(m: &[bool], w: usize, h: usize) -> Vec<Componente> {
                 alto: (a.y1 - a.y0 + 1) as i32,
                 area: a.area as i32,
             };
-            (a.bloque, c)
+            (a.bloque, i, c)
         })
         .collect();
-    out.sort_by_key(|(b, _)| *b);
-    out.into_iter().map(|(_, c)| c).collect()
+    out.sort_by_key(|(b, _, _)| *b);
+    if let Some(et) = etiquetas {
+        let mut orden = vec![0u32; padre.len()];
+        for (k, (_, r, _)) in out.iter().enumerate() {
+            orden[*r] = k as u32 + 1;
+        }
+        *et = vec![0; w * h];
+        for (y, s, e, l) in tramos {
+            let r = raiz(&mut padre, l);
+            et[y * w + s..y * w + e].fill(orden[r]);
+        }
+    }
+    out.into_iter().map(|(_, _, c)| c).collect()
 }
 
 /// [`cierre_horizontal`] de la máscara que da `pixel` para cada índice.
@@ -1070,6 +1102,53 @@ pub(crate) fn fase_correlacion(
     let respuesta = suma / (n * m) as f64;
     suma += f64::EPSILON;
     ((n as f64 / 2.0 - cx / suma, m as f64 / 2.0 - cy / suma), respuesta)
+}
+
+/// `cv2.warpAffine(src, [[1, 0, dx], [0, 1, dy]], (w, h),
+/// borderMode=BORDER_REPLICATE)` de una imagen de 8 bits con `cn` canales
+/// (`INTER_LINEAR`): `dst(x, y) = src(x - dx, y - dy)`.
+///
+/// La aritmética entera de OpenCV: la matriz invertida, coordenadas en
+/// punto fijo de 10 bits (`AB_SCALE`) redondeadas a 1/32 de píxel
+/// (`INTER_BITS`), pesos bilineales de 15 bits (`(32 - a)·(32 - b)·32`, que
+/// suman 32768 exactos) y `(suma + 2^14) >> 15`; fuera de la imagen, el borde
+/// más cercano.
+pub(crate) fn desplazar(src: &[u8], w: usize, h: usize, cn: usize, dx: f64, dy: f64) -> Vec<u8> {
+    const AB_BITS: i32 = 10;
+    const INTER_BITS: i32 = 5;
+    const TAB: i64 = 1 << INTER_BITS;
+    let ab = (1i64 << AB_BITS) as f64;
+    let delta = (1i64 << AB_BITS) / TAB / 2;
+    // `invertAffineTransform` de la traslación: `b1 = -dx`, `b2 = -dy`.
+    let (b1, b2) = (-dx, -dy);
+    let rnd = |v: f64| v.round_ties_even() as i64;
+    // Como `WarpAffineInvoker`: `X0` por fila y `adelta[x] = x·AB_SCALE`; la
+    // fila entra antes de redondear, `round((y + b2)·AB_SCALE)`.
+    let x0 = rnd(b1 * ab) + delta;
+    let mut out = vec![0u8; w * h * cn];
+    let (wi, hi) = (w as i64, h as i64);
+    for y in 0..h {
+        let yy = (rnd((y as f64 + b2) * ab) + delta) >> (AB_BITS - INTER_BITS);
+        let (sy, fy) = (yy >> INTER_BITS, yy & (TAB - 1));
+        let (sy0, sy1) = (sy.clamp(0, hi - 1) as usize, (sy + 1).clamp(0, hi - 1) as usize);
+        for x in 0..w {
+            let xx = (x0 + x as i64 * (1 << AB_BITS)) >> (AB_BITS - INTER_BITS);
+            let (sx, fx) = (xx >> INTER_BITS, xx & (TAB - 1));
+            let (sx0, sx1) = (sx.clamp(0, wi - 1) as usize, (sx + 1).clamp(0, wi - 1) as usize);
+            let pesos = [
+                (TAB - fy) * (TAB - fx) * TAB,
+                (TAB - fy) * fx * TAB,
+                fy * (TAB - fx) * TAB,
+                fy * fx * TAB,
+            ];
+            for c in 0..cn {
+                let p = |yy: usize, xx: usize| src[(yy * w + xx) * cn + c] as i64;
+                let s = p(sy0, sx0) * pesos[0] + p(sy0, sx1) * pesos[1] + p(sy1, sx0) * pesos[2] + p(sy1, sx1) * pesos[3];
+                out[(y * w + x) * cn + c] = ((s + (1 << 14)) >> 15).clamp(0, 255) as u8;
+            }
+        }
+    }
+    out
 }
 
 // ------------------------------------------------------------ PNG

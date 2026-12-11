@@ -13,6 +13,7 @@
 
 use crate::cv_analyzer::AnalyzerState;
 use crate::minimap::Rect;
+use crate::frames::{descodificados, fps_del_video};
 use crate::storage::{get_match_dir, load_match_by_id};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -853,44 +854,6 @@ fn filtro_muestras(paso: usize) -> Option<String> {
     (paso > 1).then(|| format!("select='not(mod(n\\,{paso}))'"))
 }
 
-/// Los fps de OpenCV (`avg_frame_rate`) en la salida de `ffmpeg -i ...`
-/// (`-loglevel verbose`, con un fotograma descodificado). La cabecera los da
-/// con dos decimales (`59.94 fps`); el grafo de filtros, como fracción
-/// (`fr:60000/1001`), que se prefiere si es el mismo número.
-fn fps_de_cabecera(texto: &str) -> Option<f64> {
-    let cabecera = texto
-        .lines()
-        .find(|l| l.contains("Stream #") && l.contains("Video:"))
-        .and_then(|l| l.split(',').find_map(|c| c.trim().strip_suffix(" fps")?.trim().parse::<f64>().ok()));
-    let grafo = texto.lines().find_map(|l| {
-        let resto = &l[l.find(" fr:")? + 4..];
-        let (n, d) = resto.split_whitespace().next()?.split_once('/')?;
-        let (n, d) = (n.parse::<f64>().ok()?, d.parse::<f64>().ok()?);
-        (d > 0.0).then(|| n / d)
-    });
-    match (cabecera, grafo) {
-        (Some(c), Some(g)) if (g - c).abs() < 0.006 => Some(g),
-        (Some(c), _) => Some(c),
-        (None, g) => g,
-    }
-}
-
-fn fps_del_video(ffmpeg: &str, video: &str) -> Option<f64> {
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-loglevel", "verbose", "-i", video, "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"]);
-    let out = crate::proc::hide_console(&mut cmd).stdin(Stdio::null()).output().ok()?;
-    fps_de_cabecera(&String::from_utf8_lossy(&out.stderr))
-}
-
-/// Los fotogramas que ffmpeg dice haber descodificado del vídeo.
-fn descodificados(linea: &str) -> Option<u64> {
-    if !linea.contains("(video)") {
-        return None;
-    }
-    let antes = &linea[..linea.find(" frames decoded")?];
-    antes.rsplit(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
-}
-
 /// `cv2.imwrite(.., [IMWRITE_JPEG_QUALITY, q])` traducido a la escala de
 /// ffmpeg (`-q:v`, 2 la mejor y 31 la peor). Aproximada: no es libjpeg.
 fn q_ffmpeg(calidad: i64) -> i64 {
@@ -1192,6 +1155,7 @@ pub(crate) fn analizar(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frames::fps_de_cabecera;
 
     #[test]
     fn hueco_incluye_el_tramo_final() {

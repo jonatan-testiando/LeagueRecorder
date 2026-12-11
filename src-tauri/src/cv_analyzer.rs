@@ -61,46 +61,10 @@ pub(crate) fn python_command(app: &tauri::AppHandle) -> String {
     "python".to_string()
 }
 
-/// Raíz donde vive el entorno de entreno (`.venv-train`), configurable por env.
-///
-/// Es una ruta de la máquina de desarrollo: en cualquier instalación normal no
-/// existe, y quien la use tiene que degradar solo. Ver `gpu_python`.
-pub(crate) fn gpu_root() -> String {
-    std::env::var("LEAGUEREC_YOLO_ROOT")
-        .unwrap_or_else(|_| r"C:\Users\Alejandro\Documents\LeagueRecorder".to_string())
-}
-
-/// El Python del entorno de entreno, que trae `onnxruntime-gpu`, si existe.
-///
-/// Lo comparten el analizador de VOD y el detector de minimapa: los dos mueven
-/// modelos ONNX y los dos van varias veces más rápido por GPU, pero **ninguno
-/// puede exigirlo**. `None` significa "usa el runtime empaquetado", que es lo
-/// normal fuera de esta máquina.
-pub(crate) fn gpu_python() -> Option<std::path::PathBuf> {
-    let p = Path::new(&gpu_root())
-        .join(".venv-train")
-        .join("Scripts")
-        .join("python.exe");
-    p.exists().then_some(p)
-}
-
-/// Dónde están las DLL de CUDA (las trae torch dentro del venv de entreno).
-///
-/// Hay que pasárselo a Python en `VOD_CUDA_DLL_DIR` o **el proveedor CUDA no
-/// carga y `onnxruntime` sigue por CPU sin decir nada**: la sesión se crea
-/// igual. Es un fallo caro de ver, porque sólo se nota en el reloj.
-pub(crate) fn torch_lib_dir() -> std::path::PathBuf {
-    Path::new(&gpu_root())
-        .join(".venv-train")
-        .join("Lib")
-        .join("site-packages")
-        .join("torch")
-        .join("lib")
-}
-
 pub struct AnalyzerState {
     pub is_running: AtomicBool,
-    /// PID del proceso de Python en curso (0 = ninguno), para poder cancelarlo.
+    /// PID del proceso en curso (0 = ninguno), para poder cancelarlo: el
+    /// Python del analizador clásico o el ffmpeg que lee el vídeo.
     pub child_pid: AtomicU32,
     /// Marca que el usuario pidió cancelar (para distinguir fallo real de cancelación).
     pub cancel_requested: AtomicBool,
@@ -133,6 +97,76 @@ struct AnalyzerOutput {
     duration: f64,
 }
 
+/// Una línea de log del analizador hacia el frontend: `[HARDWARE] ...` va a
+/// `hardware_info`, `PROGRESS:<pct>` a `vod_progress_pct` y el resto a
+/// `vod_progress` como `AI Log: ...`.
+fn emitir_log(app: &tauri::AppHandle, l: &str) {
+    if l.starts_with("[HARDWARE]") {
+        let msg = l.replace("[HARDWARE]", "");
+        let _ = app.emit("hardware_info", msg.trim().to_string());
+    } else if let Some(pct) = l.strip_prefix("PROGRESS:") {
+        // Línea estructurada de progreso → evento numérico para una barra real
+        if let Ok(v) = pct.trim().parse::<f64>() {
+            let _ = app.emit("vod_progress_pct", v);
+        }
+    } else {
+        let _ = app.emit("vod_progress", format!("AI Log: {}", l));
+    }
+}
+
+/// El detector YOLO del cursor en Rust ([`crate::yolo::analizar`]): lo que
+/// antes hacía `yolo_backend.py` con el runtime de Python empaquetado.
+/// Devuelve los eventos y la duración, o el mensaje de fallo.
+async fn analizar_yolo(
+    app: &tauri::AppHandle,
+    state: &tauri::State<'_, AnalyzerState>,
+    video_path: String,
+    modelo: PathBuf,
+) -> Result<(Vec<MouseEventData>, f64, String), String> {
+    let _ = app.emit("vod_progress", "Iniciando análisis YOLO (CPU)...");
+    state.cancel_requested.store(false, Ordering::SeqCst);
+    let ffmpeg = crate::proc::ffmpeg(app);
+    let app_hilo = app.clone();
+    // El PID que se guarda es el del ffmpeg que lee el vídeo: `cancel_vod` lo
+    // mata y marca la cancelación, que también se mira en cada fotograma.
+    let r = tokio::task::spawn_blocking(move || {
+        let st = app_hilo.state::<AnalyzerState>();
+        crate::onnx::iniciar_app(&app_hilo).map_err(crate::yolo::Fallo::Error)?;
+        let parar = || st.cancel_requested.load(Ordering::SeqCst);
+        let mut lanzado = |pid: u32| st.child_pid.store(pid, Ordering::SeqCst);
+        let mut progreso = |pct: f64| {
+            let _ = app_hilo.emit("vod_progress_pct", pct);
+        };
+        let mut aviso = |l: String| emitir_log(&app_hilo, &l);
+        let var = |k: &str| std::env::var(k).ok();
+        let e = crate::yolo::Entrada { ffmpeg: &ffmpeg, video: &video_path, modelo: &modelo, var: &var };
+        crate::yolo::analizar(&e, &parar, &mut lanzado, &mut progreso, &mut aviso).map(|a| (a, video_path))
+    })
+    .await;
+    state.child_pid.store(0, Ordering::SeqCst);
+    match r {
+        Ok(Ok((a, v))) => {
+            let eventos = a
+                .events
+                .into_iter()
+                .map(|e| MouseEventData { t: e.t, x: e.x as f64, y: e.y as f64, evt: e.evt.to_string() })
+                .collect();
+            Ok((eventos, a.duration, v))
+        }
+        Ok(Err(crate::yolo::Fallo::Parada)) => Err("Análisis cancelado.".to_string()),
+        Ok(Err(crate::yolo::Fallo::Error(e))) => {
+            log::warn!("process_vod: {e}");
+            Err(e)
+        }
+        // Un pánico dentro llega como `Err` del `spawn_blocking`: se informa
+        // como fallo y quien llama suelta el cerrojo igual.
+        Err(e) => {
+            log::error!("process_vod: pánico analizando el VOD: {e}");
+            Err("El análisis falló. Revisa la consola para más detalles.".to_string())
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn process_vod(
     app: tauri::AppHandle,
@@ -158,9 +192,20 @@ pub async fn process_vod(
         });
     }
 
-    println!("Iniciando procesamiento del VOD con Python: {}", video_path);
+    println!("Iniciando procesamiento del VOD: {}", video_path);
     
     let _ = app.emit("vod_progress", "Iniciando análisis del cursor con OpenCV...");
+
+    // --- Selección de backend ---
+    //  1) YOLO en Rust (`crate::yolo`): modelo y onnxruntime.dll van
+    //     EMPAQUETADOS como recursos. Es lo que reciben los usuarios.
+    //  2) Clásico (template matching en Python): último recurso si faltan.
+    if let (Some(modelo), Some(_)) =
+        (resolve_resource(&app, crate::yolo::MODELO_REL), crate::onnx::dll(&app))
+    {
+        let result = analizar_yolo(&app, &state, video_path, modelo).await;
+        return Ok(terminar_vod(&app, &state, result));
+    }
 
     // Resolver rutas de recursos ANTES de entrar al hilo bloqueante. Así funciona
     // tanto en `tauri dev` como en la instalación empaquetada.
@@ -180,91 +225,17 @@ pub async fn process_vod(
         .unwrap_or_default();
     let python_exe = python_command(&app);
 
-    // --- Selección de backend ---
-    // Tres escalones, del mejor al peor:
-    //  1) YOLO en GPU: exige el venv de entreno (onnxruntime-gpu + torch), que
-    //     solo existe en la máquina de desarrollo. Ruta configurable por env.
-    //  2) YOLO en CPU: script + modelo van EMPAQUETADOS como recursos y corren
-    //     con el runtime embebido (que trae onnxruntime CPU). Medido en esta
-    //     máquina: 1,5x tiempo real con VOD_RECT=1 — más rápido que el clásico
-    //     (2,7x) y con mucha mejor detección. Es lo que reciben los usuarios;
-    //     antes caían al template matching porque el modelo nunca viajaba.
-    //  3) Clásico (template matching): último recurso si faltan los recursos.
-    let yolo_root = gpu_root();
-    let dev_py = gpu_python();
-    let dev_script = Path::new(&yolo_root).join("python_scripts").join("yolo_backend.py");
-    let dev_model = Path::new(&yolo_root).join("models").join("cursor_multi_fp32.onnx");
-    let torch_lib = torch_lib_dir();
-
-    enum YoloMode {
-        Gpu,
-        Cpu,
-    }
-    let yolo: Option<(PathBuf, PathBuf, PathBuf, YoloMode)> = match dev_py {
-        Some(py) if dev_script.exists() && dev_model.exists() => {
-            Some((py, dev_script, dev_model, YoloMode::Gpu))
-        }
-        _ => {
-            // El runtime embebido es obligatorio para el escalón CPU: un
-            // `python` cualquiera del PATH no garantiza onnxruntime.
-            let runtime = resolve_resource(&app, "python-runtime/python.exe");
-            let script = resolve_resource(&app, "python_scripts/yolo_backend.py");
-            let model = resolve_resource(&app, "models/cursor_multi_fp32.onnx");
-            match (runtime, script, model) {
-                (Some(r), Some(s), Some(m)) => Some((r, s, m, YoloMode::Cpu)),
-                _ => None,
-            }
-        }
-    };
-    let use_yolo = yolo.is_some();
-    let yolo_py = yolo
-        .as_ref()
-        .map(|(py, ..)| py.clone())
-        .unwrap_or_default();
-
     // Lanzamos el proceso de Python AQUÍ (cuerpo async) en vez de dentro del hilo
     // bloqueante, para poder guardar su PID y permitir la cancelación.
-    let mut cmd = if let Some((py, script, model, mode)) = yolo {
-        let (msg, batch, workers) = match mode {
-            YoloMode::Gpu => ("Iniciando análisis por GPU (YOLO)...", "48", "8"),
-            YoloMode::Cpu => ("Iniciando análisis YOLO (CPU)...", "8", "4"),
-        };
-        let _ = app.emit("vod_progress", msg);
-        let mut c = Command::new(&py);
-        c.env("PYTHONUNBUFFERED", "1");
-        match mode {
-            YoloMode::Gpu => {
-                // Evita importar torch solo para localizar las DLLs de CUDA/cuDNN.
-                c.env("VOD_CUDA_DLL_DIR", torch_lib.to_string_lossy().to_string());
-            }
-            YoloMode::Cpu => {
-                // Sin CUDA: pedirlo haría fallar la sesión con el paquete CPU.
-                c.env("VOD_EP", "cpu");
-                // Entrada rectangular: 43% del tensor cuadrado era relleno gris;
-                // medido 1,66x en CPU con paridad 99,5% de eventos.
-                c.env("VOD_RECT", "1");
-            }
-        }
-        c.arg(&script)
-            .arg(&video_path)
-            .arg(model.to_string_lossy().to_string())
-            .arg("960") // imgsz
-            .arg("0.30") // conf
-            .arg(batch)
-            .arg(workers);
-        c
-    } else {
-        let mut c = Command::new(&python_exe);
-        c.env("PYTHONUNBUFFERED", "1")
-            // Aceleradores medidos en HW real para el path clásico: OpenCL penaliza
-            // y el ROI adaptativo casi duplica la velocidad (~1.85x).
-            .env("VOD_USE_OPENCL", "0")
-            .env("VOD_ADAPTIVE_ROI", "1")
-            .arg(&script_to_run)
-            .arg(&video_path)
-            .arg(&cursors_dir); // argv[2]: carpeta de cursores (robusta al empaquetado)
-        c
-    };
+    let mut cmd = Command::new(&python_exe);
+    cmd.env("PYTHONUNBUFFERED", "1")
+        // Aceleradores medidos en HW real para el path clásico: OpenCL penaliza
+        // y el ROI adaptativo casi duplica la velocidad (~1.85x).
+        .env("VOD_USE_OPENCL", "0")
+        .env("VOD_ADAPTIVE_ROI", "1")
+        .arg(&script_to_run)
+        .arg(&video_path)
+        .arg(&cursors_dir); // argv[2]: carpeta de cursores (robusta al empaquetado)
 
     crate::proc::hide_console(&mut cmd);
 
@@ -272,7 +243,7 @@ pub async fn process_vod(
         Ok(c) => c,
         Err(e) => {
             state.is_running.store(false, Ordering::SeqCst);
-            let prog = if use_yolo { yolo_py.to_string_lossy().to_string() } else { python_exe.clone() };
+            let prog = python_exe.clone();
             return Ok(ProcessVodResponse {
                 success: false,
                 message: format!("Fallo al ejecutar Python ({}): {}", prog, e),
@@ -290,21 +261,8 @@ pub async fn process_vod(
     let app_clone = app.clone();
     std::thread::spawn(move || {
         let reader = BufReader::new(stderr);
-        for line in reader.lines() {
-            if let Ok(l) = line {
-                if l.starts_with("[HARDWARE]") {
-                    let msg = l.replace("[HARDWARE]", "");
-                    let _ = app_clone.emit("hardware_info", msg.trim().to_string());
-                } else if let Some(pct) = l.strip_prefix("PROGRESS:") {
-                    // Línea estructurada de progreso → evento numérico para una barra real
-                    if let Ok(v) = pct.trim().parse::<f64>() {
-                        let _ = app_clone.emit("vod_progress_pct", v);
-                    }
-                } else {
-                    // Enviar output normal de stderr al frontend como progreso
-                    let _ = app_clone.emit("vod_progress", format!("AI Log: {}", l));
-                }
-            }
+        for l in reader.lines().map_while(Result::ok) {
+            emitir_log(&app_clone, &l);
         }
     });
 
@@ -335,6 +293,16 @@ pub async fn process_vod(
     // El proceso terminó: ya no hay PID que cancelar.
     state.child_pid.store(0, Ordering::SeqCst);
 
+    Ok(terminar_vod(&app, &state, result))
+}
+
+/// El final común de los dos analizadores: guarda la partida del VOD con sus
+/// eventos, o informa del fallo; en los dos casos suelta el cerrojo.
+fn terminar_vod(
+    app: &tauri::AppHandle,
+    state: &tauri::State<'_, AnalyzerState>,
+    result: Result<(Vec<MouseEventData>, f64, String), String>,
+) -> ProcessVodResponse {
     let (detected_clicks, video_duration, v_path) = match result {
         Ok(res) => res,
         Err(e) => {
@@ -346,7 +314,7 @@ pub async fn process_vod(
             } else {
                 e
             };
-            return Ok(ProcessVodResponse { success: false, message, metadata: None });
+            return ProcessVodResponse { success: false, message, metadata: None };
         }
     };
 
@@ -417,14 +385,15 @@ pub async fn process_vod(
 
     state.is_running.store(false, Ordering::SeqCst);
 
-    Ok(ProcessVodResponse {
+    ProcessVodResponse {
         success: true,
         message: format!("VOD analizado. Clics y tracking detectados: {}", new_metadata.mouse_events.len()),
         metadata: Some(new_metadata),
-    })
+    }
 }
 
-/// Cancela el análisis de VOD en curso matando el proceso de Python (y su árbol).
+/// Cancela el análisis de VOD en curso matando el proceso que lee el vídeo
+/// (el ffmpeg del detector YOLO, o el Python del clásico, con su árbol).
 /// No-op si no hay ninguno corriendo.
 #[tauri::command]
 pub fn cancel_vod(state: tauri::State<'_, AnalyzerState>) -> Result<(), String> {
@@ -432,12 +401,14 @@ pub fn cancel_vod(state: tauri::State<'_, AnalyzerState>) -> Result<(), String> 
     if !state.is_running.load(Ordering::SeqCst) {
         return Ok(());
     }
+    // Marcamos la cancelación para que process_vod no la reporte como error real.
+    // Va antes de mirar el PID: los analizadores en Rust la miran en cada
+    // fotograma, también mientras no hay ffmpeg (cargando el modelo).
+    state.cancel_requested.store(true, Ordering::SeqCst);
     let pid = state.child_pid.load(Ordering::SeqCst);
     if pid == 0 {
         return Ok(());
     }
-    // Marcamos la cancelación para que process_vod no la reporte como error real.
-    state.cancel_requested.store(true, Ordering::SeqCst);
 
     // En Windows matamos el árbol completo (taskkill /T) para que no quede Python huérfano.
     let _ = crate::proc::hide_console(

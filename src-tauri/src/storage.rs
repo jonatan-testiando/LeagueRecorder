@@ -687,7 +687,7 @@ pub fn save_config(cfg: &AppConfig) -> Result<(), String> {
 /// a un temporal al lado y se renombra encima, que en NTFS es atómico.
 ///
 /// Si el renombrado falla (otro proceso tiene el destino abierto sin permitir
-/// borrarlo: un antivirus, el sidecar de Python leyéndolo) se cae a la
+/// borrarlo: un antivirus, un análisis leyéndolo) se cae a la
 /// escritura directa de antes: peor garantía, pero el dato se guarda.
 pub fn escribir_atomico(ruta: &Path, datos: &[u8]) -> std::io::Result<()> {
     let nombre = ruta.file_name().and_then(|s| s.to_str()).unwrap_or("fichero");

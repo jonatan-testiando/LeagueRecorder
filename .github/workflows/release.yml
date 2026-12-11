@@ -58,10 +58,6 @@ jobs:
         shell: pwsh
         run: ./scripts/fetch-onnxruntime.ps1
 
-      - name: Build embedded Python runtime (VOD analyzer)
-        shell: pwsh
-        run: ./python_scripts/setup_runtime.ps1
-
       - name: Build OBS Studio and leaguerec-obs server
         shell: pwsh
         run: |

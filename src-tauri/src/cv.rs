@@ -1,6 +1,6 @@
 //! Las piezas de OpenCV que usaban los scripts de Python, hechas a mano con
 //! su misma aritmética: lo que sale de aquí es bit a bit lo que daba `cv2`
-//! (comprobado contra OpenCV 4.13, el del runtime empaquetado).
+//! (comprobado contra OpenCV 4.13, el de `python_scripts/setup_runtime.ps1`).
 //!
 //! - [`bgr_a_hsv`]: `cv2.cvtColor(.., COLOR_BGR2HSV)` de 8 bits.
 //! - [`bgr_a_gris`]: `cv2.cvtColor(.., COLOR_BGR2GRAY)` de 8 bits.

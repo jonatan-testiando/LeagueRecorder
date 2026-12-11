@@ -34,7 +34,7 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - T5f [S8] workers+parent — camera_snaps.py → Rust; FFT+phaseCorrelate in 9d3ae3a; port: JSON byte-identical (compact) on 8 runs, same still frames, Rust 2.9 s vs Python 4.1 s; removed minimap::pasar_rect (Python-only env plumbing); cargo test 470 passed. commit: feat(camara)
 - T5g-1 [S8,S11] worker — yolo_backend.py model stage in src-tauri/src/yolo.rs; tensors bit-identical, detections identical (150 + 139) vs Python; per batch 0.26 vs 0.28 s; cargo test 475 passed. commit: feat(yolo)
 - T5g-2 [S8] worker — yolo_backend.py video loop + clicks in yolo.rs, wired into process_vod (Rust when model + DLL found; analyzer.py fallback kept until T5h); GPU dev path removed; JSON byte-identical on 4 runs; Rust 3-8% faster; cargo test 483 passed. Risk: item 4 (batch reader thread, cancel_vod flag). commit: feat(yolo) video
-- T5h [S8] — drop analyzer.py fallback and the GPU dev path; remove python-runtime/python_scripts from tauri.conf.json and release.yml; docs. commit: pending
+- T5h [S8] worker+parent — analyzer.py fallback dropped (missing model/DLL now a clear error); python-runtime, python_scripts and assets/cursors removed from tauri.conf.json; Python step removed from release.yml; README updated; lost-cancel window closed in process_vod and camera_snaps; cargo test 483 passed. Risk: item 5 (installer contents, release workflow). commit: build(python)
 - T5 [S8] later — remaining scripts: barras, hud_vida, minimap_positions (ort), camera_snaps, yolo_backend, analyzer. Explorer estimate 4-7 weeks total; Python can only leave the installer once all are ported.
 - T6 [S3] later — trim features / real-match regression corpus.
 - T7 [S3] later — release cadence + beta channel.
@@ -57,3 +57,4 @@ safety net for the frontend, then larger refactors. This session covers T1-T3.
 - L14: T5f camera_snaps worker crashed (0xC0000409, 3rd time) early; split into T5f-1 (FFT + phaseCorrelate in cv.rs: shift within 4.5e-5 px and response within 2.4e-6 of cv2 on 24 cases; Hann bit-exact; 455 tests) and T5f-2 (camera_snaps.rs port).
 - L15: T5f-2 worker hit a provider rate limit, the relaunch crashed (0xC0000409, 4th) after fixing its tests; parity proven by gentle-ai-verify.
 - L16: Decision (technical, parent): analyzer.py (classic template matching) is only the fallback when the Python runtime/script/model is missing; once YOLO runs in Rust with bundled model + onnxruntime.dll that fallback is pointless, so it is dropped instead of ported. Missing DLL/model surfaces an error.
+- L17: T5g-2 verify: no blockers; advisories (stop-check doc says per frame but is per batch; lost-cancel window between is_running.swap and the flag reset, pre-existing) folded into T5h.

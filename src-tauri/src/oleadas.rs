@@ -917,7 +917,7 @@ mod tests {
     }
 
     /// Valores de `cv2.cvtColor(.., COLOR_BGR2HSV)` (OpenCV 4.13 del runtime
-    /// empaquetado), apuntados una vez.
+    /// de `python_scripts/setup_runtime.ps1`), apuntados una vez.
     #[test]
     fn hsv_como_opencv() {
         let casos: [([u8; 3], Hsv); 15] = [

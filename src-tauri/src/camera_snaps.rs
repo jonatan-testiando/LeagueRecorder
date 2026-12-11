@@ -112,6 +112,9 @@ pub async fn analyze_camera_snaps(
             longest_gap_secs: 0.0,
         });
     }
+    // Justo después de tomar el cerrojo: una cancelación que llegue a partir de
+    // aquí ya es de este análisis y no se puede perder (como en `process_vod`).
+    state.cancel_requested.store(false, Ordering::SeqCst);
 
     let finish = |state: &tauri::State<'_, AnalyzerState>| {
         state.is_running.store(false, Ordering::SeqCst);
@@ -136,7 +139,6 @@ pub async fn analyze_camera_snaps(
     let video = meta.video_path.clone();
 
     let _ = app.emit("snaps_progress", "Scanning for camera cuts…");
-    state.cancel_requested.store(false, Ordering::SeqCst);
 
     // El PID que se guarda es el del ffmpeg que lee el vídeo: `cancel_vod` lo
     // mata y marca la cancelación, que también se mira en cada fotograma.

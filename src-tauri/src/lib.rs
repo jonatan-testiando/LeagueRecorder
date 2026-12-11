@@ -117,7 +117,7 @@ fn mostrar_ventana(app: &tauri::AppHandle) {
 
 /// Lo que hay que cerrar antes de que muera el proceso, en orden: la partida en
 /// curso (guardada, con su vídeo), el servidor de grabación y los análisis, que
-/// van sin consola y dejarían un Python invisible leyendo el vídeo.
+/// van sin consola y dejarían un ffmpeg invisible leyendo el vídeo.
 fn cerrar_todo(app: &tauri::AppHandle, max: std::time::Duration) {
     if let Some(partida) = app.try_state::<Arc<ActiveMatchState>>() {
         partida.cerrar_partida(max);

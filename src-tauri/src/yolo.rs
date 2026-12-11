@@ -594,8 +594,9 @@ fn filtro_muestras(paso: usize) -> Option<String> {
 ///
 /// - `progreso` recibe lo que el script escribía como `PROGRESS:<pct>` y
 ///   `aviso` el resto de sus líneas de stderr.
-/// - `parar` se mira en cada fotograma; `lanzado` recibe el PID del ffmpeg
-///   que lee el vídeo (matarlo corta la lectura) y 0 antes de esperarlo.
+/// - `parar` se mira en cada lote (y al acabar); `lanzado` recibe el PID del
+///   ffmpeg que lee el vídeo (matarlo al cancelar corta la lectura) y 0 antes
+///   de esperarlo.
 pub(crate) fn analizar(
     e: &Entrada,
     parar: &dyn Fn() -> bool,
@@ -912,7 +913,7 @@ json.dump({'tw': d.tw, 'th': d.th, 'dets': dets, 'tiempos': tiempos}, open(os.pa
     /// Paridad con `YoloCursorDetector` del script sobre los mismos
     /// fotogramas (1440p y 1080p): lote preparado bit a bit, mismas
     /// detecciones (cajas a 1e-3 px, confianza a 1e-5) y tiempos por lote.
-    /// Pide `LR_ONNX_DLL`, `LR_PYTHON` (el python-runtime) y `LR_FFMPEG`.
+    /// Pide `LR_ONNX_DLL`, `LR_PYTHON` (el de `python_scripts/setup_runtime.ps1`) y `LR_FFMPEG`.
     #[test]
     fn deteccion_igual_que_python() {
         let var = |k: &str| std::env::var(k).ok();

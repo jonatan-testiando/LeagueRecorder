@@ -43,18 +43,9 @@
     "resources": {
       "bin/ffmpeg.exe": "bin/ffmpeg.exe",
       "bin/onnxruntime.dll": "bin/onnxruntime.dll",
-      "python-runtime": "python-runtime",
       "obs-runtime": "obs-runtime",
-      "../python_scripts/analyzer.py": "python_scripts/analyzer.py",
-      "../python_scripts/camera_snaps.py": "python_scripts/camera_snaps.py",
-      "../python_scripts/minimap_positions.py": "python_scripts/minimap_positions.py",
-      "../python_scripts/hud_vida.py": "python_scripts/hud_vida.py",
-      "../python_scripts/oleadas.py": "python_scripts/oleadas.py",
-      "../python_scripts/barras.py": "python_scripts/barras.py",
-      "../python_scripts/yolo_backend.py": "python_scripts/yolo_backend.py",
       "../models/minimap_icons.onnx": "models/minimap_icons.onnx",
-      "../models/cursor_multi_fp32.onnx": "models/cursor_multi_fp32.onnx",
-      "../assets/cursors": "assets/cursors"
+      "../models/cursor_multi_fp32.onnx": "models/cursor_multi_fp32.onnx"
     },
     "icon": [
       "icons/32x32.png",

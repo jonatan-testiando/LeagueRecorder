@@ -1,5 +1,5 @@
 /// Windows abre una consola negra por cada proceso hijo que lanzamos (ffmpeg,
-/// ffprobe, python, taskkill...). `CREATE_NO_WINDOW` la suprime. En el resto de
+/// ffprobe, taskkill...). `CREATE_NO_WINDOW` la suprime. En el resto de
 /// plataformas esta función no hace nada.
 ///
 /// Devuelve el mismo `Command` para poder encadenar:

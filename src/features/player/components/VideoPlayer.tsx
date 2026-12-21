@@ -12,7 +12,7 @@ import {
 import { getCameraLooks, getMatchDetails, saveMatchComments, syncMatchNow, type CameraLook, type MinuteSeries } from "../../../core/tauri-ipc";
 import { analyzeCameraSnaps, getCameraSnapSummary, SnapSummary } from "../../training/api";
 import { clock, relativeDay } from "../../../core/time";
-import { formatDecimal } from "../../../core/benchmarkFormat";
+import { formatDecimal, withPercent } from "../../../core/benchmarkFormat";
 import { RouteReplay } from "./RouteReplay";
 import { EsportsPlayerOverlay } from "./EsportsPlayerOverlay";
 import { MatchTab, type SeccionId } from "./MatchTab";
@@ -31,11 +31,13 @@ import { useVideoPlayback } from "../hooks/useVideoPlayback";
 import { useMouseTrailCanvas } from "../hooks/useMouseTrailCanvas";
 import { useClipExporter } from "../hooks/useClipExporter";
 import {
-  eventMeta, markOf, sideOfEvent, toneLabelAndIcon, ChampFace,
+  eventMeta, markOf, sideOfEvent, ChampFace,
   type Tone, type MarkTone,
 } from "./eventMeta";
 import { buildQueue, type Moment } from "./ReviewQueue";
 import { formatSigned } from "./pressureFormat";
+import { costliest, costShows, eventCost, type CostData } from "../rowCost";
+import { useAttribution, useMatchCoach, useMatchPlays } from "../useMatchData";
 import { describeEvent } from "../../../core/eventText";
 import { individualEvents, eventChampion, withChampionNames } from "../../../core/matchEvents";
 import { ddragonUrl } from "../../../core/ddragon";
@@ -326,9 +328,13 @@ interface ReviewRow {
   label: string;
   /** Explicación: la categoría de un error marcado. */
   detail: string;
-  tone: Tone;
   bucket: Bucket;
+  /** El suceso, para ponerle precio; null en un error que marcaste tú. */
+  ev: MatchEvent | null;
 }
+
+/** Cuántas de las jugadas más caras se destacan en la lista. */
+const MAS_CARAS = 3;
 
 const bucketOf = (tone: Tone): Bucket =>
   tone === "excellent" || tone === "good" ? "good" : tone === "mistake" || tone === "throw" ? "bad" : "neutral";
@@ -835,6 +841,15 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
     window.addEventListener("pointerup", onUp);
   };
 
+  // La barra de la lista de reproducción vive fuera del reproductor
+  // (`.playlist-dock`): con este ancho se centra sobre el vídeo y no tapa las
+  // pestañas ni el filtro del panel.
+  useEffect(() => {
+    const raiz = document.documentElement.style;
+    raiz.setProperty("--vp-insp-w", `${sidebarWidth}px`);
+    return () => { raiz.removeProperty("--vp-insp-w"); };
+  }, [sidebarWidth]);
+
   // La MISMA lista que pinta la línea de tiempo, marcadores de Riot incluidos.
   //
   // Iban por separado, y eso hacía que al pulsar una marca que sólo existía en la
@@ -1007,8 +1022,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
           text: desc || label,
           label,
           detail: "",
-          tone: meta.tone,
           bucket: bucketOf(meta.tone),
+          ev,
         };
       });
     for (const m of moments) {
@@ -1021,12 +1036,41 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
         text: m.title,
         label: t("Flagged error"),
         detail: m.note ? t(m.note) : "",
-        tone: "mistake",
         bucket: "bad",
+        ev: null,
       });
     }
     return out.sort((a, b) => a.time - b.time);
   }, [timedEvents, moments, participants, t]);
+
+  // Lo que cada fila movió tu probabilidad de victoria, con las mismas cuentas
+  // que el Resumen (rowCost.ts). Aparte de `rows`: llega después y no tiene por
+  // qué rehacer las filas.
+  const selfPid = participants.findIndex((p) => p.is_self) + 1;
+  const idConRiot = !match.is_vod && match.riot_match_id && selfPid > 0 ? match.id : null;
+  const reparto = useAttribution(idConRiot);
+  const jugadas = useMatchPlays(idConRiot);
+  const cobrado = useMatchCoach(idConRiot);
+  const costes = React.useMemo(() => {
+    const out = new Map<string, number>();
+    if (!idConRiot) return out;
+    const datos: CostData = {
+      selfPid,
+      teamId: participants[selfPid - 1].team_id,
+      credit: reparto?.find((c) => c.participant_id === selfPid) ?? null,
+      plays: jugadas ?? null,
+      coach: cobrado ?? null,
+    };
+    for (const r of rows) {
+      const c = r.ev && eventCost(r.ev, r.time - gameOffset, sideOfEvent(r.ev), datos);
+      if (costShows(c)) out.set(r.key, c);
+    }
+    return out;
+  }, [idConRiot, selfPid, participants, reparto, jugadas, cobrado, rows, gameOffset]);
+  const masCaras = React.useMemo(
+    () => costliest(rows.map((r) => ({ key: r.key, cost: costes.get(r.key) ?? null })), MAS_CARAS),
+    [rows, costes]
+  );
 
   // Las filas de la lista, al abrir con animación, llegan un instante después:
   // el primer fotograma (el que hace esperar a la transición) sale sin ellas y
@@ -1697,18 +1741,20 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
   const metaDetail = [queueText, `${durationText} · ${when}`, rankText].filter(Boolean) as string[];
   const resultState = match.is_vod ? "vod" : result === "victory" ? "win" : result === "defeat" ? "loss" : undefined;
 
-  // `tl` son las etiquetas de tono (texto inglés + color), no `t`.
-  const toneBadge = (tone: Tone) => {
-    const tl = toneLabelAndIcon(tone);
+  // «Error» es solo lo que marcaste tú. Lo demás lleva lo que movió tu
+  // probabilidad de victoria o, si no se sabe, nada: con «Error» en cada muerte
+  // las 14 pesaban lo mismo y no se sabía por dónde empezar. El icono ya dice
+  // de qué lado cae.
+  const chipFor = (r: ReviewRow) => {
+    if (!r.ev) return <Chip tone="loss">{t("Mistake")}</Chip>;
+    const c = costes.get(r.key);
+    if (c == null) return null;
     return (
-      <Chip tone={tone === "excellent" || tone === "good" ? "win" : tone === "mistake" || tone === "throw" ? "loss" : "neutral"}>
-        {t(tl.text)}
+      <Chip tone={c < 0 ? "loss" : "win"} title={t("What this play moved your team's win probability: your share")}>
+        {withPercent(formatSigned(c * 100))}
       </Chip>
     );
   };
-  // Las filas neutras (definitivas, placas…) no llevan chip: un «Info» en cada
-  // una era ruido que tapaba los que sí dicen algo.
-  const chipFor = (r: ReviewRow) => (r.tone === "neutral" ? null : toneBadge(r.tone));
 
   return (
     <div className="vp" ref={vpRef}>
@@ -2113,6 +2159,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
                       className="vp-ev"
                       data-enter-item
                       data-on={isActive || undefined}
+                      data-top={masCaras.has(r.key) || undefined}
                     >
                       <button
                         type="button"

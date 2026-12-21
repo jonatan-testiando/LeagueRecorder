@@ -78,6 +78,11 @@
   box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--ground) 60%, transparent), inset 0 0 0 1px var(--hair);
 }
 
+/* Con el vídeo estrecho ceden las teclas (siguen en el título de los botones). */
+@container (max-width: 560px) {
+  .pl-kbd { display: none; }
+}
+
 .pl-progress {
   position: absolute;
   left: 0;

@@ -759,6 +759,11 @@ pub struct Fila {
     pub rate_deaths: Option<f64>,
     pub rate_any: Option<f64>,
     pub worst: Vec<JugadaRef>,
+    /// Las peores de entre las que conservan su vídeo: las que se reproducen.
+    /// Aparte de `worst` porque al borrar vídeos las más caras de todo el
+    /// historial suelen quedarse sin él, y no había nada que ver aunque
+    /// hubiera otras grabadas.
+    pub watch: Vec<JugadaRef>,
 }
 
 /// Tu WPA en un tramo, frente al corpus.
@@ -869,6 +874,7 @@ fn fila(partidas: &[PartidaCoach], cat: &str, tramo: Option<usize>) -> Fila {
         }
     }
     peores.sort_by(|a, b| b.lost.total_cmp(&a.lost));
+    let con_video: Vec<JugadaRef> = peores.iter().filter(|j| j.video_time.is_some()).take(PEORES).cloned().collect();
     peores.truncate(PEORES);
     let media = |x: f64| if games > 0 { x / games as f64 } else { 0.0 };
     // Un baremo a medias (alguna partida sin fila en la tabla) no se compara.
@@ -886,6 +892,7 @@ fn fila(partidas: &[PartidaCoach], cat: &str, tramo: Option<usize>) -> Fila {
         rate_deaths: (video && muertes_medidas > 0).then(|| si / muertes_medidas as f64),
         rate_any: (video && muertes_medidas > 0).then(|| esperadas / muertes_medidas as f64),
         worst: peores,
+        watch: con_video,
     }
 }
 
@@ -1311,6 +1318,16 @@ mod tests {
         assert_eq!(f.worst[0].match_id, "m9");
         assert_eq!(f.worst[0].video_time, Some(309.0 + 30.0));
         assert!(f.worst.windows(2).all(|w| w[0].lost >= w[1].lost));
+
+        // Con las cinco más caras sin vídeo, se ven las siguientes que lo tienen.
+        let mut borradas = partidas.clone();
+        for p in borradas.iter_mut().rev().take(5) {
+            p.video_offset = None;
+        }
+        let f = resumen(&borradas).focus.expect("borrar vídeos no quita el foco");
+        assert_eq!(f.worst[0].match_id, "m9", "la más cara sigue siendo la misma");
+        assert!(f.watch.iter().all(|j| j.video_time.is_some()));
+        assert_eq!(f.watch[0].match_id, format!("m{}", FOCO_MIN_PARTIDAS - 6));
 
         let pocas = resumen(&partidas[..FOCO_MIN_PARTIDAS - 1]);
         assert!(pocas.focus.is_none(), "con nueve partidas no hay muestra");

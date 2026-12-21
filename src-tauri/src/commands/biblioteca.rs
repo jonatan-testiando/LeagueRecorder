@@ -41,10 +41,16 @@ pub struct CambiosLista {
 /// sincronización; mandarla entera cada vez eran 6 MB de JSON con 300 partidas
 /// y 20 MB con 1.000 (~120 y ~380 ms de ida y vuelta medidos en el WebView)
 /// para, casi siempre, no traer nada nuevo.
+///
+/// Si la carpeta no se puede abrir (un disco externo sin conectar) o la lectura
+/// revienta, es un error y no una lista vacía: con la vacía, la interfaz daba
+/// todas las partidas por borradas.
 #[tauri::command]
-pub async fn get_recorded_matches_delta(conocidas: std::collections::HashMap<String, String>) -> CambiosLista {
+pub async fn get_recorded_matches_delta(conocidas: std::collections::HashMap<String, String>) -> Result<CambiosLista, String> {
     let _medida = crate::medida::Tramo::nuevo("cmd/get_recorded_matches_delta");
     let r = tauri::async_runtime::spawn_blocking(move || {
+        let dir = crate::storage::get_videos_dir();
+        std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let lista = crate::storage::recorrer(|id, v| v.is_empty() || conocidas.get(id).map(String::as_str) != Some(v));
         let mut orden = Vec::with_capacity(lista.len());
         let mut cambiadas = Vec::new();
@@ -54,10 +60,10 @@ pub async fn get_recorded_matches_delta(conocidas: std::collections::HashMap<Str
             }
             orden.push(id);
         }
-        CambiosLista { orden, cambiadas }
+        Ok(CambiosLista { orden, cambiadas })
     })
     .await
-    .unwrap_or(CambiosLista { orden: Vec::new(), cambiadas: Vec::new() });
+    .unwrap_or_else(|e| Err(e.to_string()));
     PRIMERA_LISTA.store(true, Ordering::Relaxed);
     r
 }

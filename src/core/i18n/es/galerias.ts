@@ -30,7 +30,18 @@ const galerias: Record<string, string> = {
   "Couldn't delete the note: {msg}": "No se pudo borrar la nota: {msg}",
   "Couldn't export the clip: {msg}": "No se pudo exportar el clip: {msg}",
   "Couldn't load your flagged errors: {msg}": "No se pudieron cargar los errores marcados: {msg}",
-  "Couldn't load your games: {msg}": "No se pudieron cargar tus partidas: {msg}",
+  "Couldn't refresh your library: the latest games may be missing from this list.":
+    "No se pudo actualizar la biblioteca: puede que falten las últimas partidas en esta lista.",
+  "Couldn't read your library": "No se pudo leer tu biblioteca",
+  "Nothing has been deleted: Wardline couldn't open the folder with your games. If it's on an external drive, check that it's connected.":
+    "No se ha borrado nada: Wardline no pudo abrir la carpeta de tus partidas. Si está en un disco externo, comprueba que esté conectado.",
+  "Retrying…": "Reintentando…",
+  "Technical detail": "Detalle técnico",
+  "Couldn't load your clicks": "No se pudieron cargar tus clics",
+  "Your games are fine: their mouse trail couldn't be read this time.":
+    "Tus partidas están bien: esta vez no se pudo leer el rastro del ratón.",
+  "What this play moved your team's win probability: your share":
+    "Lo que esta jugada movió la probabilidad de victoria de tu equipo: tu parte",
   "Couldn't load: {what}": "No se pudo cargar: {what}",
   "Couldn't open the folder: {msg}": "No se pudo abrir la carpeta: {msg}",
   "Couldn't save the note: {msg}": "No se pudo guardar la nota: {msg}",

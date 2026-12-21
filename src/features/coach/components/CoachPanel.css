@@ -221,12 +221,32 @@
   display: grid;
   /* La barra crece con la tarjeta: a 1920, con 150 fijos, quedaba un hueco
      entre el nombre y la barra. */
-  grid-template-columns: minmax(0, 1fr) minmax(150px, 0.6fr) 64px 80px;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 0.6fr) 64px 80px 16px;
   align-items: center;
   gap: var(--space-4);
   padding: var(--space-3) 0;
-  border-top: 1px solid var(--hair);
 }
+.coach-cats__list > li { border-top: 1px solid var(--hair); }
+/* La fila que reproduce sus peores jugadas. El fondo sale a los lados para que
+   el texto siga en la línea de la cabecera. */
+.coach-cat--go {
+  box-sizing: border-box;
+  width: calc(100% + 2 * var(--space-2));
+  margin: 0 calc(-1 * var(--space-2));
+  padding-inline: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--t-instant) var(--e-move);
+}
+.coach-cat--go:hover { background: color-mix(in srgb, var(--raised) 55%, transparent); }
+.coach-cat__play { display: flex; color: var(--faint); }
+.coach-cat--go:hover .coach-cat__play,
+.coach-cat--go:focus-visible .coach-cat__play { color: var(--text); }
 .coach-cat__name { display: flex; flex-direction: column; min-width: 0; }
 .coach-cat__line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .coach-cat__bar {
@@ -354,5 +374,5 @@
   .coach-hero { gap: var(--space-5); }
   /* Apiladas, las acciones no se estiran a todo el ancho de la tarjeta. */
   .coach-actions { max-width: 400px; }
-  .coach-cat { grid-template-columns: minmax(0, 1fr) 96px 56px 72px; gap: var(--space-3); }
+  .coach-cat { grid-template-columns: minmax(0, 1fr) 96px 56px 72px 16px; gap: var(--space-3); }
 }

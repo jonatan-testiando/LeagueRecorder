@@ -36,13 +36,15 @@ const SALIDA_MS = 280;
 export const BootSplash: React.FC<{
   /** La biblioteca ya está leída (o falló: tampoco hay que esperar más). */
   ready: boolean;
+  /** No se pudo leer: «0 partidas listas» sería otra respuesta, y falsa. */
+  failed?: boolean;
   /** Cuántas partidas hay, para la última línea. */
   games: number;
   /** Empieza a irse: App suelta la entrada de la pantalla de debajo. */
   onLeaving?: () => void;
   /** Ya no se ve: App la desmonta. */
   onGone: () => void;
-}> = ({ ready, games, onLeaving, onGone }) => {
+}> = ({ ready, failed = false, games, onLeaving, onGone }) => {
   const t = useT();
   const rank = useCurrentRank();
   // Cuándo se vio por primera vez: el fotograma siguiente al montaje.
@@ -107,6 +109,8 @@ export const BootSplash: React.FC<{
     : null;
   const estado = !ready
     ? t("Loading your games…")
+    : failed
+      ? t("Couldn't read your library")
     : games === 1
       ? t("1 game ready")
       : t("{n} games ready", { n: games });

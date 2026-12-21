@@ -127,7 +127,7 @@ export function coachPlayLabel(p: CoachPlay, t: Translate, lang: string): string
 
 /** La lista de reproducción de una fila: sus peores jugadas con vídeo. */
 export function coachPlaylist(row: CoachRow, t: Translate, lang: string): { matchId: string; time: number; label: string }[] {
-  return row.worst
+  return row.watch
     .filter((p) => p.video_time != null)
     .map((p) => ({ matchId: p.match_id, time: p.video_time as number, label: coachPlayLabel(p, t, lang) }));
 }

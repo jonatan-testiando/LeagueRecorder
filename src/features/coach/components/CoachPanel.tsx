@@ -291,6 +291,7 @@ export const CoachPanel: React.FC = () => {
             focus={focus?.category ?? null}
             // Tras un cierre, lo marcado es lo que se propone, aún no tu foco.
             focusLabel={shownInHero ? t("Next focus") : t("Your focus")}
+            onWatch={watch}
           />
           <div className="coach-col">
             <Tramos summary={summary ?? null} focusTramo={focus?.tramo ?? null} />
@@ -751,11 +752,12 @@ const ClosedPlan: React.FC<
 /* ============================================================ detalle */
 
 /** Las categorías por coste, con la raya del baremo. */
-const Categories: React.FC<{ summary: CoachSummary | null; focus: CoachCategory | null; focusLabel: string }> = ({
-  summary,
-  focus,
-  focusLabel,
-}) => {
+const Categories: React.FC<{
+  summary: CoachSummary | null;
+  focus: CoachCategory | null;
+  focusLabel: string;
+  onWatch: WatchProps["onWatch"];
+}> = ({ summary, focus, focusLabel, onWatch }) => {
   const { t, lang } = useLang();
   const rows = useMemo(
     () => (summary ? summary.rows.filter((r) => r.tramo == null).sort((a, b) => b.user - a.user) : []),
@@ -779,12 +781,17 @@ const Categories: React.FC<{ summary: CoachSummary | null; focus: CoachCategory 
         <ul className="coach-cats__list">
           {rows.map((r) => {
             const over = (r.excess ?? 0) > 0;
-            return (
-              <li key={r.category} className="coach-cat">
+            // Con vídeo de alguna, la fila entera reproduce seguidas sus peores
+            // jugadas: la cifra lleva a los momentos de los que sale.
+            const n = coachPlaylist(r, t, lang).length;
+            const name = categoryName(r.category, t);
+            const verlas = n === 1 ? t("Watch your worst play with video") : t("Watch your {n} worst plays with video", { n });
+            const fila = (
+              <>
                 <div className="coach-cat__name">
                   <span className="coach-cat__line">
                     <span className="t-body coach-strong" title={categoryHelp(r.category, t)}>
-                      {categoryName(r.category, t)}
+                      {name}
                     </span>
                     {r.category === focus && <Chip tone="gold">{focusLabel}</Chip>}
                   </span>
@@ -812,6 +819,24 @@ const Categories: React.FC<{ summary: CoachSummary | null; focus: CoachCategory 
                 >
                   {r.excess != null ? excessText(r.excess, t, lang) : "—"}
                 </span>
+                <span className="coach-cat__play" aria-hidden="true">{n > 0 && <Play size={16} />}</span>
+              </>
+            );
+            return (
+              <li key={r.category}>
+                {n > 0 ? (
+                  <button
+                    type="button"
+                    className="coach-cat coach-cat--go"
+                    title={verlas}
+                    aria-label={`${name}: ${lossText(r.user, lang)}. ${verlas}`}
+                    onClick={() => onWatch(r, name)}
+                  >
+                    {fila}
+                  </button>
+                ) : (
+                  <div className="coach-cat" title={t("None of these plays kept its video.")}>{fila}</div>
+                )}
               </li>
             );
           })}

@@ -610,14 +610,14 @@ export const MatchGallery: React.FC<MatchGalleryProps> = ({
         </div>
       )}
 
-      {/* La biblioteca no pudo leerse. Se dice, con salida: sin esto la pantalla
-          enseñaba "Aún no hay partidas grabadas", que es una respuesta distinta
-          y hace pensar que se han perdido. */}
+      {/* No se pudo ACTUALIZAR: la lista de debajo es la última que se leyó.
+          Si no se ha leído nunca, esta pantalla no sale: App pone en su lugar
+          `LibraryError`. */}
       {loadError && (
         <div className="lib-notice">
           <TriangleAlert size={16} color="var(--signal)" aria-hidden />
-          <span className="lib-notice__txt">
-            {t("Couldn't load your games: {msg}", { msg: loadError })}
+          <span className="lib-notice__txt" title={loadError}>
+            {t("Couldn't refresh your library: the latest games may be missing from this list.")}
           </span>
           {onRetry && (
             <Button variant="ghost" size="sm" icon={<RefreshCw size={14} />} onClick={onRetry}>

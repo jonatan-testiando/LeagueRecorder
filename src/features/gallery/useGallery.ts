@@ -13,7 +13,7 @@ export const useGallery = () => {
   const setSelectedMatch = useAppStore(state => state.setSelectedMatch);
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
+  const error = useAppStore(state => state.matchesError);
 
   const { showConfirm, showError } = useDialog();
   const t = useT();
@@ -21,7 +21,6 @@ export const useGallery = () => {
   const fetchMatches = useCallback(async () => {
     try {
       setIsLoading(true);
-      setError(null);
       await refreshMatches();
 
       // Si la partida seleccionada ya no existe (por ejemplo, tras borrarse), deseleccionarla
@@ -30,10 +29,9 @@ export const useGallery = () => {
         setSelectedMatch(null);
       }
     } catch (err) {
-      // Se guarda el motivo en crudo: quien lo pinta (la galería) lo envuelve en
-      // una frase traducida. Aquí no hay `t` para la mitad de los casos y el
-      // mensaje del backend es lo único que ubica el fallo.
-      setError(String(err));
+      // El motivo, en crudo, queda en el store (`matchesError`): quien lo pinta
+      // lo envuelve en una frase traducida.
+      console.error("Biblioteca", err);
     } finally {
       setIsLoading(false);
     }

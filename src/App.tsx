@@ -6,6 +6,7 @@ import { PlaylistBar } from "./features/patterns/components/PlaylistBar";
 import { HomePanel } from "./features/home/components/HomePanel";
 import { Titlebar } from "./components/Titlebar";
 import { BrandMark } from "./components/BrandMark";
+import { LibraryError } from "./components/LibraryError";
 import { PanelActiveContext, TitleOff, TitleSlotContext } from "./components/ScreenTitle";
 import { Settings2, Library, Film, TriangleAlert, ScanSearch, Target, ChartNoAxesColumn, CircleDot, GraduationCap, Swords, MousePointerClick, Route as RouteIcon } from "lucide-react";
 import { RiotKeyBanner } from "./components/RiotKeyBanner";
@@ -119,6 +120,9 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   },
 ];
 const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
+
+/** Las pantallas que no tienen nada que decir sin la biblioteca. */
+const NECESITAN_BIBLIOTECA: ReadonlySet<Panel> = new Set<Panel>(["/home", "/review", "/coach", "/patterns", "/clicks"]);
 
 // La selección de campeón solo está en el rail mientras dura (o mientras se
 // mira lo que quedó de ella): fuera de ahí no tiene nada que enseñar.
@@ -236,6 +240,9 @@ export const App: React.FC = () => {
   // después (tras borrar, al acabar una partida) ya tienen lista que enseñar.
   const matchesLoaded = useAppStore(state => state.matchesLoaded);
   const firstLoad = matchesLoading && !matchesLoaded;
+  // La biblioteca no se ha podido leer ni una vez. Sin esto, Hoy enseñaba la
+  // bienvenida de quien aún no ha jugado y Coach y Patrones cargaban sin fin.
+  const sinBiblioteca = !matchesLoaded && matchesError !== null;
   // La bienvenida del arranque (BootSplash): mientras está, las pantallas no
   // hacen su entrada escalonada, que pasaría debajo sin verse; la hacen al irse.
   const [splash, setSplash] = useState(true);
@@ -409,6 +416,7 @@ export const App: React.FC = () => {
 
   const panel = (path: Panel, content: React.ReactNode) => {
     const active = activePanel === path;
+    const etiqueta = t([...NAV_ITEMS, CHAMP_SELECT_ITEM].find((n) => n.path === path)?.label ?? "Section");
     return (
       <Shown
         key={path}
@@ -423,9 +431,15 @@ export const App: React.FC = () => {
         {/* Cada panel con su red: si uno revienta al pintar, cae solo él y
             la barra de título y el rail siguen ahí. */}
         {mountedPanels.has(path) ? (
-          <ErrorBoundary name={t([...NAV_ITEMS, CHAMP_SELECT_ITEM].find((n) => n.path === path)?.label ?? "Section")}>
+          <ErrorBoundary name={etiqueta}>
             {/* Solo la pantalla visible pinta su título en la barra. */}
-            <PanelActiveContext.Provider value={active}>{content}</PanelActiveContext.Provider>
+            <PanelActiveContext.Provider value={active}>
+              {sinBiblioteca && NECESITAN_BIBLIOTECA.has(path) ? (
+                <LibraryError title={etiqueta} detail={matchesError} retrying={matchesLoading} onRetry={refreshMatches} />
+              ) : (
+                content
+              )}
+            </PanelActiveContext.Provider>
           </ErrorBoundary>
         ) : null}
       </Shown>
@@ -465,6 +479,7 @@ export const App: React.FC = () => {
       {splash && (
         <BootSplash
           ready={matchesLoaded || !!matchesError}
+          failed={sinBiblioteca}
           games={matches.length}
           onLeaving={() => setSplashSaliendo(true)}
           onGone={() => {

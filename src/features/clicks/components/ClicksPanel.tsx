@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ChevronRight, ScanLine } from "lucide-react";
 import { PanelActiveContext, ScreenTitle } from "../../../components/ScreenTitle";
 import { ChampionAvatar } from "../../../components/ChampionAvatar";
+import { Button } from "../../../components/ui/Button";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { SkeletonLines } from "../../../components/ui/Skeleton";
 import { useT } from "../../../core/LanguageProvider";
@@ -289,13 +290,31 @@ export const ClicksPanel: React.FC = () => {
     <ScreenTitle align="content" title={t("Your clicks")} sub={t("Your hand game after game")} />
   );
   if (c === undefined || esqueleto) return <div className="ck">{titulo}{esqueleto ? <div className="ck-col"><SkeletonLines /></div> : null}</div>;
-  if (c === null || c.games.length === 0) {
+  if (c === null) {
     return (
       <div className="ck">
         {titulo}
         <div className="ck-col">
           <EmptyState
-            title={c === null ? t("Couldn't load this section.") : t("No games with a mouse trail yet")}
+            title={t("Couldn't load your clicks")}
+            text={t("Your games are fine: their mouse trail couldn't be read this time.")}
+            action={
+              <Button variant="ghost" onClick={() => { setC(undefined); cargar(); }}>
+                {t("Retry")}
+              </Button>
+            }
+          />
+        </div>
+      </div>
+    );
+  }
+  if (c.games.length === 0) {
+    return (
+      <div className="ck">
+        {titulo}
+        <div className="ck-col">
+          <EmptyState
+            title={t("No games with a mouse trail yet")}
             text={t("Wardline records your mouse while you play. Play a game with the app open and it will show up here.")}
           />
         </div>

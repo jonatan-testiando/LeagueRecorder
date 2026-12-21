@@ -493,6 +493,7 @@
     const [category, user, base, baseline, wu, wb, rd, ra] = c;
     const u = tramo == null ? user : user * wu[tramo];
     const b = tramo == null ? base : base * wb[tramo];
+    const worst = [0.031, 0.024, 0.019, 0.015, 0.012].map((l, i) => coachPlay(category, i + (tramo ?? 0), l * (tramo == null ? 1 : 0.6)));
     return {
       category,
       tramo,
@@ -504,7 +505,9 @@
       baseline,
       rate_deaths: rd ?? null,
       rate_any: ra ?? null,
-      worst: [0.031, 0.024, 0.019, 0.015, 0.012].map((l, i) => coachPlay(category, i + (tramo ?? 0), l * (tramo == null ? 1 : 0.6))),
+      worst,
+      // Las reproducibles; `tirada` hace de la categoría que ya no tiene vídeos.
+      watch: category === "tirada" ? [] : worst.filter((p) => p.video_time != null),
     };
   };
   const COACH_ROWS = COACH_CATS.flatMap((c) => [coachRow(c, null), ...c[4].map((_, k) => coachRow(c, k))]);
@@ -712,6 +715,14 @@
     // primer arranque de "Hoy" sin borrar las nueve partidas a mano.
     get_recorded_matches: () =>
       new URLSearchParams(location.search).has("empty") ? [] : matches.map((m) => ({ ...m })),
+    // La lista contada como cambios, que es lo que pide la app. `?nolib` la hace
+    // fallar (el disco de las partidas sin conectar); `window.__nolib = false`
+    // y «Reintentar» la arreglan.
+    get_recorded_matches_delta: () => {
+      if (window.__nolib ?? new URLSearchParams(location.search).has("nolib")) throw "D:\\\\Partidas: The system cannot find the path specified. (os error 3)";
+      const l = HANDLERS.get_recorded_matches();
+      return { orden: l.map((m) => m.id), cambiadas: l.map((m) => ({ v: "1", m })) };
+    },
     // Borrar borra de verdad: el bug de fichas solapadas tras eliminar solo se
     // reproduce si la lista encoge y los índices del virtualizador se corren.
     delete_match: ({ id }) => {

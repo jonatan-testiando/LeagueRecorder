@@ -129,7 +129,9 @@ body {
      línea de tiempo y la fila de controles del reproductor. */
   position: absolute;
   left: 0;
-  right: 0;
+  /* Solo sobre el vídeo: el ancho del panel lateral lo pone VideoPlayer. */
+  right: var(--vp-insp-w, 0px);
+  container-type: inline-size;
   top: 64px;
   z-index: 30;
   display: flex;

@@ -639,6 +639,8 @@ export interface CoachRow {
   rate_deaths: number | null;
   rate_any: number | null;
   worst: CoachPlay[];
+  /** Las peores de entre las que conservan su vídeo: las que se reproducen. */
+  watch: CoachPlay[];
 }
 
 export interface CoachTramo {

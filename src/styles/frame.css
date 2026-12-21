@@ -164,6 +164,22 @@
   font-size: 0;
 }
 .rail .updpill .updpill__dot { margin: 0; }
+/* Ventana baja: las doce secciones (con la selección de campeón) y los cuatro
+   filos piden 879 px de alto con botones de 48. El raíl no puede desplazarse
+   (sus etiquetas salen por fuera), así que encogen los botones y su aire: a
+   680, el mínimo de la ventana, Ajustes quedaba fuera y no se podía pulsar.
+   La píldora mide lo que el botón activo y se recoloca sola (App). */
+@media (max-height: 880px) {
+  .rail__nav { gap: 4px; }
+  .nav-btn { width: 42px; height: 42px; }
+  .rail .nav-grp { margin: 6px auto; }
+}
+@media (max-height: 768px) {
+  .rail__nav { gap: 2px; }
+  .nav-btn { width: 36px; height: 36px; }
+  .rail .nav-grp { margin: 4px auto; }
+  .rail .nav-btn__live { top: 4px; right: 4px; }
+}
 
 .titlebar {
   background: transparent;

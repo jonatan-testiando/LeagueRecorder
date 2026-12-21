@@ -44,6 +44,26 @@
 }
 .empty-state > .btn { margin-top: var(--space-1); }
 
+/* La biblioteca no se pudo leer (LibraryError.tsx): ocupa la pantalla. */
+.library-error {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.library-error__detail {
+  max-width: 420px;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--muted);
+  text-align: center;
+}
+.library-error__detail summary { cursor: pointer; }
+.library-error__detail p { margin: var(--space-2) 0 0; overflow-wrap: anywhere; user-select: text; }
+
 /* Esqueleto (Skeleton.tsx): un escalón por encima de la lámina, para que se
    vea sobre el panel en los dos temas, y un barrido que se mueve con
    transform (animar background-position repintaba en cada fotograma). */

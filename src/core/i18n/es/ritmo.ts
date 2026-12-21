@@ -78,6 +78,8 @@ const ritmo: Record<string, string> = {
   "None of these plays kept its video.": "Ninguna de estas jugadas conserva su vídeo.",
   "Watch your worst plays": "Ver tus peores jugadas",
   "Watch your worst play": "Ver tu peor jugada",
+  "Watch your worst play with video": "Ver tu peor jugada con vídeo",
+  "Watch your {n} worst plays with video": "Ver tus {n} peores jugadas con vídeo",
   "Exercise: camera control": "Ejercicio: control de cámara",
   "Exercise: map reading": "Ejercicio: lectura de mapa",
   "Before the plan they cost you {before}% win chance per game.":

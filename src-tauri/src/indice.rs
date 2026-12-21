@@ -27,7 +27,7 @@ use std::sync::Mutex;
 
 /// Súbelo cuando cambie el cálculo de algún resumen sin cambiar la versión de
 /// la app (en desarrollo, sobre todo): invalida todo lo guardado.
-const RESUMENES_V: u32 = 1;
+const RESUMENES_V: u32 = 2;
 /// Versión del esquema de la base (`PRAGMA user_version`).
 const ESQUEMA_V: i32 = 1;
 

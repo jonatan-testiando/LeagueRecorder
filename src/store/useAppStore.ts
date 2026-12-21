@@ -25,6 +25,13 @@ interface AppState {
   matches: MatchMetadata[];
   /** false hasta la primera carga: distingue "vacío" de "aún no pedido". */
   matchesLoaded: boolean;
+  /**
+   * Por qué falló la última lectura, o null si salió bien. Con `matchesLoaded`
+   * a false no hay nada que enseñar: `App` pone `LibraryError` en las pantallas
+   * que viven de la biblioteca. Con la lista ya leída, lo que se ve puede estar
+   * atrasado y lo avisa la Biblioteca.
+   */
+  matchesError: string | null;
   /** Relee del disco y publica. Quien borra o graba llama aquí y todas las
    *  pantallas se enteran a la vez. */
   refreshMatches: () => Promise<void>;
@@ -180,12 +187,19 @@ export const useAppStore = create<AppState>((set, get) => {
   return {
     matches: [],
     matchesLoaded: false,
+    matchesError: null,
     analisis: 0,
     refreshMatches: async () => {
       // Solo lo que cambió: el backend compara las versiones que ya tenemos.
       // Las partidas que no cambian conservan su objeto, y si no cambió nada
       // la lista ni se toca (nadie se vuelve a pintar).
-      const d = await getRecordedMatchesDelta(versiones);
+      const d = await getRecordedMatchesDelta(versiones).catch((e) => {
+        set({ matchesError: String(e) });
+        throw e;
+      });
+      // Una lectura buena retira el aviso, la pidiera quien la pidiera: el
+      // refresco de fondo lo dejaba puesto encima de la lista ya leída.
+      if (get().matchesError !== null) set({ matchesError: null });
       const previas = get().matches;
       const porId = new Map(previas.map((m) => [m.id, m]));
       for (const e of d.cambiadas) {

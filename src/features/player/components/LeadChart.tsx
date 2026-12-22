@@ -9,7 +9,7 @@ import {
 import { useT } from "../../../core/LanguageProvider";
 import { champLabel } from "../../../core/matchEvents";
 import { clock } from "../../../core/time";
-import { ChampFace, IconBaron, IconDragon, IconHerald, IconTower } from "./eventMeta";
+import { ChampFace, IconAtakhan, IconBaron, IconDragon, IconGrubs, IconHerald, IconInhib, IconTower } from "./eventMeta";
 import { formatGold, formatNumber, formatSigned } from "./pressureFormat";
 import { Segmented } from "../../../components/ui/Segmented";
 import { useMatchPlays } from "../useMatchData";
@@ -117,46 +117,16 @@ function nombreObjetivo(o: MatchObjective, t: T): string {
   }
 }
 
-// Glifos que no tiene eventMeta, con el mismo trazo que los suyos.
-const Glyph: React.FC<{ size: number; children: React.ReactNode }> = ({ size, children }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {children}
-  </svg>
-);
-/** Larvas: tres cuerpos. */
-const IconGrubs: React.FC<{ size: number }> = ({ size }) => (
-  <Glyph size={size}>
-    <circle cx="7" cy="14" r="3.2" />
-    <circle cx="17" cy="14" r="3.2" />
-    <circle cx="12" cy="8" r="3.2" />
-  </Glyph>
-);
-/** Atakhan: cabeza con cuernos. */
-const IconAtakhan: React.FC<{ size: number }> = ({ size }) => (
-  <Glyph size={size}>
-    <path d="M5 4c0 3 1.5 5 3.5 6M19 4c0 3-1.5 5-3.5 6" />
-    <path d="M7 12c0-2.5 2.2-4 5-4s5 1.5 5 4v3c0 2.5-2.2 4.5-5 4.5S7 17.5 7 15v-3Z" />
-    <path d="M10 13.5h.01M14 13.5h.01" />
-  </Glyph>
-);
-/** Inhibidor: el cristal. */
-const IconInhib: React.FC<{ size: number }> = ({ size }) => (
-  <Glyph size={size}>
-    <path d="M12 3.5 18 9l-6 11.5L6 9l6-5.5Z" />
-    <path d="M6 9h12" />
-  </Glyph>
-);
-
 function glifo(kind: MatchObjective["kind"]): React.ReactNode {
   switch (kind) {
-    case "dragon": return <IconDragon size={12} />;
-    case "elder": return <IconDragon size={14} />;
-    case "baron": return <IconBaron size={14} />;
-    case "herald": return <IconHerald size={12} />;
-    case "grubs": return <IconGrubs size={11} />;
-    case "atakhan": return <IconAtakhan size={13} />;
-    case "inhibitor": return <IconInhib size={11} />;
-    default: return <IconTower size={11} />;
+    case "dragon": return <IconDragon size={14} />;
+    case "elder": return <IconDragon size={16} />;
+    case "baron": return <IconBaron size={16} />;
+    case "herald": return <IconHerald size={14} />;
+    case "grubs": return <IconGrubs size={14} />;
+    case "atakhan": return <IconAtakhan size={15} />;
+    case "inhibitor": return <IconInhib size={14} />;
+    default: return <IconTower size={14} />;
   }
 }
 

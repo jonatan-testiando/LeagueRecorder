@@ -31,7 +31,7 @@ import { useVideoPlayback } from "../hooks/useVideoPlayback";
 import { useMouseTrailCanvas } from "../hooks/useMouseTrailCanvas";
 import { useClipExporter } from "../hooks/useClipExporter";
 import {
-  eventMeta, markOf, sideOfEvent, ChampFace,
+  eventMeta, markOf, sideOfEvent, ChampFace, IconKill,
   type Tone, type MarkTone,
 } from "./eventMeta";
 import { buildQueue, type Moment } from "./ReviewQueue";
@@ -90,20 +90,20 @@ function useAlCambiar(deps: unknown[], fn: () => void) {
 // salió mal (tus muertes, lo que se llevó el rival, los errores que marcaste),
 // con la ventaja de oro del equipo entre las dos. Sustituye a una pista por tipo
 // de suceso con APM, miradas y hallazgos: el usuario la encontraba confusa. En
-// cada fila, una chapa por suceso: el glifo en tinta sobre el color de lo que
-// fue. Dos chapas de la misma pista se funden en una con «×N» cuando quedarían
+// cada fila, una chapa por suceso: la silueta sobre el color lleno de lo que
+// fue; una asistencia, las mismas espadas con la chapa hueca. Dos chapas de la misma pista se funden en una con «×N» cuando quedarían
 // a menos de 4 px, y nunca a menos de 22 entre centros: cada botón conserva
 // sus 22 propios (A6). La colocación se hace en píxeles: el solapamiento es un
 // hecho de pantalla y depende del ancho de la ventana. Las alturas de las
 // filas viven en VideoPlayer.css (--tl-*): aquí solo hace falta el ancho.
-const CHAPA_W = 18;
+const CHAPA_W = 22;
 /** La chapa con «×N» (y con «×NN»). */
-const CLUSTER_W = 36;
-const CLUSTER_W2 = 42;
+const CLUSTER_W = 40;
+const CLUSTER_W2 = 46;
 const MARK_AIR = 4;
 const MIN_PITCH = 22;
 /** Medio botón de un racimo, para no salirse de la pista. */
-const CLUSTER_HALF = 21;
+const CLUSTER_HALF = 23;
 const HIT_HALF = 12;
 /** Cuántos sucesos de un racimo se listan en su etiqueta. */
 const CLUSTER_LIST = 5;
@@ -153,9 +153,18 @@ const toneOfItem = (it: TimelineItem): MarkTone => {
   if (s === "against") return "loss";
   return markOf(it.ev as MatchEvent).tone === "brand" ? "brand" : "win";
 };
-/** El glifo de una chapa: el mismo que la fila del inspector. */
+const esAsistencia = (it: TimelineItem) => !it.error && eventMeta(it.ev as MatchEvent).category === "assists";
+/** El glifo de una chapa: el de la fila del inspector, salvo la asistencia, que
+ *  aquí lleva el aro en la propia chapa. */
 const glyphOf = (it: TimelineItem, size: number) =>
-  it.error ? <Flag size={size} /> : eventMeta(it.ev as MatchEvent, size).icon;
+  it.error ? <Flag size={size} /> : esAsistencia(it) ? <IconKill size={size} /> : eventMeta(it.ev as MatchEvent, size).icon;
+/** El suceso que da la cara por un racimo: el primero del tinte que lleva, y
+ *  una asistencia solo si no hay nada más. Si no, un racimo rojo podía salir
+ *  con el dibujo de otra cosa. */
+const caraDe = (g: MarkGroup): TimelineItem => {
+  const suyos = g.items.filter((it) => toneOfItem(it) === g.tone);
+  return suyos.find((it) => !esAsistencia(it)) ?? suyos[0] ?? g.items[0];
+};
 
 /** «+2,1k», «−850»: la ventaja de oro en la etiqueta y junto a la curva. */
 const goldShort = (v: number): string => {
@@ -1472,6 +1481,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
               markGroups.map((g, gi) => {
                 if (g.side !== s.id) return null;
                 const first = g.items[0];
+                const cara = caraDe(g);
                 const many = g.items.length > 1;
                 return (
                   <button
@@ -1499,8 +1509,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
                       jumpToClip(first.time);
                     }}
                   >
-                    <span className="vp-chapa" aria-hidden="true">
-                      {glyphOf(first, 11)}
+                    <span className="vp-chapa" data-hollow={esAsistencia(cara) || undefined} aria-hidden="true">
+                      {glyphOf(cara, s.id === "ult" ? 11 : 14)}
                     </span>
                     {many && <span className="vp-mark__n">×{g.items.length}</span>}
                   </button>

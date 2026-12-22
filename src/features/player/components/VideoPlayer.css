@@ -674,23 +674,34 @@
 .vp-track__goldLine[data-side="up"] { stroke: var(--win); }
 .vp-track__goldLine[data-side="down"] { stroke: var(--loss); }
 
-/* Chapa (laboratorio, «tratamiento en chapa»): el glifo en tinta sobre el
-   color de lo que fue, así se lee igual sobre la curva y en los dos temas. El
-   tono lo pone `data-tone` de la marca. */
+/* Chapa: la silueta, del color del panel, sobre el color lleno de lo que fue,
+   así se lee igual sobre la curva y en los dos temas. El tono lo pone
+   `data-tone` de la marca. Una asistencia va hueca: participaste sin rematar. */
 .vp-chapa {
   --chapa: var(--muted);
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   flex: none;
   display: inline-grid;
   place-items: center;
   border-radius: var(--radius-full);
+  background: var(--chapa);
+  color: var(--panel);
+  transition: transform 120ms var(--e-out), background-color var(--t-hover) var(--e-color);
+}
+.vp-chapa[data-hollow] {
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1.5px var(--chapa);
+  color: var(--chapa);
+}
+/* Las definitivas, en su fila baja y sin peso: no son ni a favor ni en contra. */
+.vp-track__lane[data-side="ult"] .vp-chapa {
+  width: 18px;
+  height: 18px;
   background: color-mix(in oklab, var(--chapa) 30%, var(--panel));
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chapa) 60%, transparent);
   color: var(--text);
-  transition: transform 120ms var(--e-out), background-color var(--t-hover) var(--e-color);
 }
-.vp-chapa--sm { width: 16px; height: 16px; }
 
 /* Marca de suceso: el botón mide 24 de alto (A6) y lleva la chapa; un racimo
    le pone detrás «×N» con el tono que más pesa. */
@@ -731,11 +742,15 @@
   color: var(--text);
 }
 /* El suceso elegido: aro de oro separado por el color de la tarjeta. */
-.vp-mark[data-on] .vp-chapa {
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chapa) 60%, transparent), 0 0 0 2px var(--panel), 0 0 0 3.5px var(--brand);
+.vp-mark[data-on] .vp-chapa { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--brand); }
+.vp-mark[data-on] .vp-mark__n { margin-left: 2px; }
+.vp-mark[data-on] .vp-chapa[data-hollow] {
+  box-shadow: inset 0 0 0 1.5px var(--chapa), 0 0 0 2px var(--panel), 0 0 0 3.5px var(--brand);
 }
 @media (hover: hover) and (pointer: fine) {
-  .vp-mark:hover .vp-chapa { background: color-mix(in oklab, var(--chapa) 48%, var(--panel)); }
+  .vp-mark:hover .vp-chapa { background: color-mix(in oklab, var(--chapa) 84%, var(--text)); }
+  .vp-mark:hover .vp-chapa[data-hollow] { background: color-mix(in oklab, var(--chapa) 18%, var(--panel)); }
+  .vp-track__lane[data-side="ult"] .vp-mark:hover .vp-chapa { background: color-mix(in oklab, var(--chapa) 48%, var(--panel)); }
 }
 
 

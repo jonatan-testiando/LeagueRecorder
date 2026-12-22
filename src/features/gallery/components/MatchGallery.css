@@ -149,6 +149,10 @@
   transition: color var(--t-hover) var(--e-color), box-shadow var(--t-hover) var(--e-color);
 }
 .lib-tool--icon { width: 32px; padding: 0; }
+/* Sin el panel de detalle la fila va justa: queda el icono, con su nombre. */
+.lib-import { flex: none; white-space: nowrap; }
+.lib--narrow .lib-import { width: 32px; padding: 0; }
+.lib--narrow .lib-import__txt { display: none; }
 .lib-tool[aria-pressed="true"] {
   background: var(--raised);
   color: var(--text);

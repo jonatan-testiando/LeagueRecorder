@@ -2,7 +2,7 @@ import React, { useRef, useState, useEffect, useCallback } from "react";
 import { ErrorClipMetadata, addErrorEvent, deleteErrorEvent, editErrorEvent } from "../../../core/tauri-ipc";
 import { 
   Play, Pause, VolumeX, Volume1, Volume2, Maximize, 
-  ChevronRight, Plus, Target, Focus, BrainCircuit, Flag, Edit2, Trash2,
+  Plus, Target, Focus, BrainCircuit, Flag, Edit2, Trash2,
   SkipBack, SkipForward, Clock3
 } from "lucide-react";
 import { useDialog } from "../../../components/ui/DialogProvider";
@@ -15,7 +15,7 @@ import { clock } from "../../../core/time";
 import { streamUrl } from "../../../core/media";
 import { Segmented } from "../../../components/ui/Segmented";
 import { Select } from "../../../components/ui/Select";
-import { ScreenTitle } from "../../../components/ScreenTitle";
+import { CrumbBack, ScreenTitle } from "../../../components/ScreenTitle";
 import "./ErrorPlayer.css";
 
 /**
@@ -272,10 +272,7 @@ export const ErrorPlayer: React.FC<ErrorPlayerProps> = ({ clip, onUpdate, onClos
       <ScreenTitle
         title={
           <span className="crumb">
-            <button type="button" className="crumb__back" onClick={onClose}>
-              {t("Errors")}
-            </button>
-            <ChevronRight size={16} className="crumb__sep" aria-hidden="true" />
+            <CrumbBack to={t("Errors")} onClick={onClose} />
             <span className="crumb__name">
               {clip.events?.[0]?.category ? t(clip.events[0].category) : t("Flagged error")}
             </span>

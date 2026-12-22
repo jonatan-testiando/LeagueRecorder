@@ -12,7 +12,8 @@ import { EmptyState } from "../../../components/ui/EmptyState";
 import { useDialog } from "../../../components/ui/DialogProvider";
 import { useT } from "../../../core/LanguageProvider";
 import { clock, matchAge } from "../../../core/time";
-import { ScreenTitle } from "../../../components/ScreenTitle";
+import { CrumbBack, ScreenTitle } from "../../../components/ScreenTitle";
+import { useNavigate } from "../../../core/navegar";
 import "./VodGallery.css";
 
 /**
@@ -40,6 +41,7 @@ export const VodGallery: React.FC<VodGalleryProps> = ({ onSelectMatch }) => {
   const [hardwareInfo, setHardwareInfo] = useState("");
   const [progressPct, setProgressPct] = useState<number | null>(null);
   const t = useT();
+  const navigate = useNavigate();
   const { showConfirm, showError, showAlert } = useDialog();
 
   /** Relee lo que hay en disco. Es la única fuente de la lista. */
@@ -151,7 +153,15 @@ export const VodGallery: React.FC<VodGalleryProps> = ({ onSelectMatch }) => {
     <div className="vod">
       <div className="vod__col">
         {/* El título, en la barra (piel A); la entradilla, aquí. */}
-        <ScreenTitle align="form" title={t("Video analysis")} />
+        <ScreenTitle
+          align="form"
+          title={
+            <span className="crumb">
+              <CrumbBack to={t("Library")} onClick={() => navigate("/review")} />
+              <span className="crumb__name">{t("Imported videos")}</span>
+            </span>
+          }
+        />
         <p className="vod__sub t-body">
           {t("Import a video and it reads the cursor and the clicks frame by frame, the same way it does with your own recordings.")}
         </p>

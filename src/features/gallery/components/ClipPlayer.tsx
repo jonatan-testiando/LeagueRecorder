@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ChevronRight, FileWarning, Maximize, Minimize, Pause, Play, PlaySquare,
+  FileWarning, Maximize, Minimize, Pause, Play, PlaySquare,
   Volume1, Volume2, VolumeX,
 } from "lucide-react";
 import { ClipMetadata, MatchMetadata } from "../../../types";
 import { Button } from "../../../components/ui/Button";
 import { Segmented } from "../../../components/ui/Segmented";
 import { ChampionAvatar } from "../../../components/ChampionAvatar";
-import { ScreenTitle } from "../../../components/ScreenTitle";
+import { CrumbBack, ScreenTitle } from "../../../components/ScreenTitle";
 import { useT } from "../../../core/LanguageProvider";
 import { streamUrl } from "../../../core/media";
 import { clock, matchAge } from "../../../core/time";
@@ -209,10 +209,7 @@ export const ClipPlayer: React.FC<ClipPlayerProps> = ({ clip, match, onBack, onO
       <ScreenTitle
         title={
           <span className="crumb">
-            <button type="button" className="crumb__back" onClick={onBack} title="Esc">
-              {t("Clips")}
-            </button>
-            <ChevronRight size={16} className="crumb__sep" aria-hidden="true" />
+            <CrumbBack to={t("Clips")} onClick={onBack} keys="Esc" />
             <span className="crumb__name crumb__name--fit" title={clip.name}>{clip.name}</span>
           </span>
         }

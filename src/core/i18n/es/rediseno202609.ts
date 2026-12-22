@@ -74,7 +74,6 @@ const rediseno202609: Record<string, string> = {
   "{rank} of {total} by impact": "{rank} de {total} por impacto",
   "{done} of {total} reviewed": "{done} de {total} revisados",
   "Neutral": "Regulares",
-  "Bad": "Malos",
 };
 
 export default rediseno202609;

@@ -260,6 +260,14 @@ const ritmo: Record<string, string> = {
   "Usually it's the connection or a hiccup in Riot's API: trying again is enough.":
     "Suele ser la conexión o un tropiezo de la API de Riot: basta con reintentar.",
   "Game sections": "Secciones de la partida",
+  // Raíl de siete secciones y sus pantallas hermanas (2026-12-21).
+  "Saved items": "Guardados",
+  "Practice": "Práctica",
+  "Imported videos": "Vídeos importados",
+  "Back to {place}": "Volver a {place}",
+  "More actions": "Más acciones",
+  "Analyze a video from outside the app, or go back to the ones you imported":
+    "Analiza un vídeo de fuera de la app o vuelve a los que ya importaste",
 };
 
 export default ritmo;

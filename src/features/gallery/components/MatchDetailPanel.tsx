@@ -11,6 +11,7 @@ import { useAppStore, useErrorClips } from "../../../store/useAppStore";
 import { ChampionAvatar } from "../../../components/ChampionAvatar";
 import { POSITION_LABEL, normalizePosition } from "../../../components/PositionIcon";
 import { Button } from "../../../components/ui/Button";
+import { Menu } from "../../../components/ui/Menu";
 import { Chip, type ChipTone } from "../../../components/ui/Chip";
 import { Skeleton } from "../../../components/ui/Skeleton";
 import { useDelayedLoading } from "../../../core/useDelayedLoading";
@@ -339,7 +340,8 @@ export const MatchDetailPanel: React.FC<Props> = ({ match, lpDelta, onOpen, onRe
         </div>
       </div>
 
-      {/* Una sola acción en oro; las otras dos, en pequeño debajo. */}
+      {/* Una sola acción en oro; abrir la carpeta, en pequeño debajo, y borrar
+          en el «···»: en rojo y a la vista competía con «Revisar partida». */}
       <div className="mdp-actions">
         <Button
           variant="primary"
@@ -355,16 +357,17 @@ export const MatchDetailPanel: React.FC<Props> = ({ match, lpDelta, onOpen, onRe
           <Button variant="ghost" size="sm" className="mdp-quiet" icon={<FolderOpen size={16} aria-hidden />} onClick={onReveal} disabled={!match.video_path}>
             {t("Open folder")}
           </Button>
-          <Button
-            variant="danger"
-            size="sm"
-            className="mdp-del"
-            icon={<Trash2 size={16} aria-hidden />}
-            onClick={onDelete}
-            aria-keyshortcuts="Delete"
-          >
-            {t(match.video_path ? "Delete video" : "Delete game")}
-          </Button>
+          <Menu
+            className="mdp-more"
+            label={t("More actions")}
+            items={[{
+              label: t(match.video_path ? "Delete video" : "Delete game"),
+              icon: <Trash2 size={16} aria-hidden />,
+              keys: t("Del"),
+              danger: true,
+              onSelect: onDelete,
+            }]}
+          />
         </div>
       </div>
     </aside>

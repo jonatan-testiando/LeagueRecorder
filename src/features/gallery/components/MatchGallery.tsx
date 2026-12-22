@@ -22,6 +22,7 @@ import {
   SearchX,
   Trash2,
   TriangleAlert,
+  Upload,
   WandSparkles,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
@@ -594,6 +595,18 @@ export const MatchGallery: React.FC<MatchGalleryProps> = ({
             onChange={setSort}
             options={SORTS.map((s) => ({ value: s.key, label: t(s.label) }))}
           />
+
+          {/* Los vídeos de fuera cuelgan de aquí: ya no tienen botón en el raíl. */}
+          <button
+            type="button"
+            className="lib-tool lib-import"
+            onClick={() => navigate("/vod")}
+            aria-label={t("Import video")}
+            title={t("Analyze a video from outside the app, or go back to the ones you imported")}
+          >
+            <Upload size={16} aria-hidden />
+            <span className="lib-import__txt">{t("Import video")}</span>
+          </button>
 
           {/* El lote también se abre con Ctrl+clic (lo dice la ayuda de abajo);
               el botón queda para quien no lo sabe, solo con el icono. */}

@@ -1176,6 +1176,13 @@
   padding: 12px 16px;
 }
 .vp-filters__dot { width: 6px; height: 6px; border-radius: var(--radius-full); flex: none; }
+/* Con el panel al mínimo (300 px), «A favor / En contra» no cabe con el aire
+   de siempre: ceden el punto y el relleno, no las palabras. */
+.vp-filters { container-type: inline-size; }
+@container (max-width: 310px) {
+  .vp-filters__dot { display: none; }
+  .vp-filters .seg .seg__opt { padding-inline: 9px; }
+}
 
 .vp-saveErr {
   margin: 0 16px 8px;

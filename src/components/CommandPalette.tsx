@@ -340,6 +340,7 @@ export const CommandPalette: React.FC<{ open: boolean; openedBy?: NavOrigin; onC
     const S: { path: string; label: string; icon: React.ReactNode }[] = [
       { path: "/home", label: "Today", icon: <CircleDot size={16} /> },
       { path: "/review", label: "Library", icon: <Library size={16} /> },
+      { path: "/vod", label: "Imported videos", icon: <ScanSearch size={16} /> },
       { path: "/clips", label: "Clips", icon: <Film size={16} /> },
       { path: "/errors", label: "Errors", icon: <TriangleAlert size={16} /> },
       { path: "/coach", label: "Coach", icon: <GraduationCap size={16} /> },
@@ -347,7 +348,6 @@ export const CommandPalette: React.FC<{ open: boolean; openedBy?: NavOrigin; onC
       { path: "/clicks", label: "Your clicks", icon: <MousePointerClick size={16} /> },
       { path: "/training", label: "Training", icon: <Target size={16} /> },
       { path: "/clears", label: "Clears", icon: <RouteIcon size={16} /> },
-      { path: "/vod", label: "Video analysis", icon: <ScanSearch size={16} /> },
       { path: "/settings", label: "Settings", icon: <Settings2 size={16} /> },
     ];
     return S.map((s) => ({

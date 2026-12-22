@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { outcome, queueKey, lpDeltas } from "../../../core/matchStats";
 import {
-  ChevronRight, Eye, Maximize, Play, Pause,
+  Eye, Maximize, Play, Pause,
   VolumeX, Volume1, Volume2, Scissors, AlertTriangle, Flag, Check, RotateCcw,
   Trash2, FileText, ChevronDown,
   SkipBack, SkipForward, MoreHorizontal, VideoOff, FolderOpen, Pencil, X,
@@ -25,7 +25,7 @@ import { Chip } from "../../../components/ui/Chip";
 import { Segmented } from "../../../components/ui/Segmented";
 import { Tabs } from "../../../components/ui/Tabs";
 import { ChampionAvatar } from "../../../components/ChampionAvatar";
-import { ScreenTitle } from "../../../components/ScreenTitle";
+import { CrumbBack, ScreenTitle } from "../../../components/ScreenTitle";
 import { useDialog } from "../../../components/ui/DialogProvider";
 import { useVideoPlayback } from "../hooks/useVideoPlayback";
 import { useMouseTrailCanvas } from "../hooks/useMouseTrailCanvas";
@@ -1764,14 +1764,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
       <ScreenTitle
         title={
           <span className="crumb">
-            {onBack && (
-              <>
-                <button type="button" className="crumb__back" onClick={onBack}>
-                  {backLabel ?? t("Back")}
-                </button>
-                <ChevronRight size={16} className="crumb__sep" aria-hidden="true" />
-              </>
-            )}
+            {onBack && <CrumbBack to={backLabel ?? t("Library")} onClick={onBack} />}
             <span className="crumb__face" data-retrato-destino="">
               <ChampionAvatar champion={match.champion} size={22} />
             </span>
@@ -2073,8 +2066,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
           const showNeutral = counts.neutral > 0 && (sidebarWidth >= 440 || eventFilter === "neutral");
           const chips: [typeof eventFilter, string, number, string | null][] = [
             ["all", "All", rows.length, null],
-            ["good", "Good", counts.good, "var(--win)"],
-            ["bad", "Bad", counts.bad, "var(--loss)"],
+            ["good", "For you", counts.good, "var(--win)"],
+            ["bad", "Against you", counts.bad, "var(--loss)"],
             ...(showNeutral ? [["neutral", "Neutral", counts.neutral, "var(--faint)"] as [typeof eventFilter, string, number, string | null]] : []),
           ];
           return (

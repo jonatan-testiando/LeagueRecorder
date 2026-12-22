@@ -7,8 +7,8 @@ import { HomePanel } from "./features/home/components/HomePanel";
 import { Titlebar } from "./components/Titlebar";
 import { BrandMark } from "./components/BrandMark";
 import { LibraryError } from "./components/LibraryError";
-import { PanelActiveContext, TitleOff, TitleSlotContext } from "./components/ScreenTitle";
-import { Settings2, Library, Film, TriangleAlert, ScanSearch, Target, ChartNoAxesColumn, CircleDot, GraduationCap, Swords, MousePointerClick, Route as RouteIcon } from "lucide-react";
+import { PanelActiveContext, ScreenTabsContext, TitleOff, TitleSlotContext, type ScreenTab } from "./components/ScreenTitle";
+import { Bookmark, Settings2, Library, Target, ChartNoAxesColumn, CircleDot, GraduationCap, Swords } from "lucide-react";
 import { RiotKeyBanner } from "./components/RiotKeyBanner";
 import { CaptureStatus } from "./components/CaptureStatus";
 import { RailProfile } from "./components/RailProfile";
@@ -71,7 +71,7 @@ import { BootSplash } from "./components/BootSplash";
 
 import { withPercent } from "./core/benchmarkFormat";
 import { jungleRoutesOnce } from "./features/player/components/matchMoves";
-type Tab = "home" | "clips" | "errors" | "review" | "coach" | "patterns" | "clicks" | "vod" | "training" | "clears" | "settings";
+type Tab = "home" | "review" | "saved" | "coach" | "patterns" | "practice" | "settings";
 
 type Panel = "/home" | "/review" | "/clips" | "/errors" | "/coach" | "/patterns" | "/clicks" | "/vod" | "/training" | "/clears" | "/settings" | "/champ-select";
 
@@ -80,21 +80,36 @@ type Panel = "/home" | "/review" | "/clips" | "/errors" | "/coach" | "/patterns"
 // dónde estás. Trazo de 1.8 y 18px en todos, para que pesen igual entre sí.
 const NAV_ICON = { size: 18, strokeWidth: 1.8 } as const;
 
-type NavItem = { key: Tab; path: string; label: string; icon: React.ReactNode };
+type NavItem = {
+  key: Tab;
+  path: string;
+  label: string;
+  icon: React.ReactNode;
+  /** Pantallas hermanas: comparten botón y se cambian desde el título. */
+  tabs?: ScreenTab[];
+  /** Pantallas que cuelgan de esta y tienen su propia vuelta a ella. */
+  children?: ScreenTab[];
+};
 
-// El rail va en tres grupos, por lo que haces y no por tipo de fichero:
-// revisar (lo de cada partida), mejorar (lo que agrega partidas) y
-// herramientas. El pie del rail es la tarjeta de perfil (rango, LP, puesto,
-// región); el estado de captura subió a la barra de título, donde se ve
-// también con el reproductor abierto.
+// Siete secciones con su nombre escrito. Eran once iconos sin texto: había que
+// pasar el ratón para saber cuál era cuál. Las rutas de antes siguen todas (la
+// paleta y los enlaces llevan a ellas); lo que cambia es que Clips y Errores
+// comparten botón, igual que Patrones y Tus clics, y Entrenamiento y Clears.
+// Los vídeos importados cuelgan de la Biblioteca. El pie del raíl es el rango;
+// el estado de captura va en la barra de título.
 const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: "Reviewing",
     items: [
       { key: "home", path: "/home", label: "Today", icon: <CircleDot {...NAV_ICON} /> },
-      { key: "review", path: "/review", label: "Library", icon: <Library {...NAV_ICON} /> },
-      { key: "clips", path: "/clips", label: "Clips", icon: <Film {...NAV_ICON} /> },
-      { key: "errors", path: "/errors", label: "Errors", icon: <TriangleAlert {...NAV_ICON} /> },
+      {
+        key: "review", path: "/review", label: "Library", icon: <Library {...NAV_ICON} />,
+        children: [{ path: "/vod", label: "Imported videos" }],
+      },
+      {
+        key: "saved", path: "/clips", label: "Saved items", icon: <Bookmark {...NAV_ICON} />,
+        tabs: [{ path: "/clips", label: "Clips" }, { path: "/errors", label: "Errors" }],
+      },
     ],
   },
   {
@@ -102,24 +117,29 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       // El plan de 10 partidas: primero, porque es lo que te dice qué mejorar.
       { key: "coach", path: "/coach", label: "Coach", icon: <GraduationCap {...NAV_ICON} /> },
-      { key: "patterns", path: "/patterns", label: "Patterns", icon: <ChartNoAxesColumn {...NAV_ICON} /> },
-      // Tu mano partida a partida y frente a la regla de 45° de DOPA.
-      { key: "clicks", path: "/clicks", label: "Your clicks", icon: <MousePointerClick {...NAV_ICON} /> },
-      { key: "training", path: "/training", label: "Training", icon: <Target {...NAV_ICON} /> },
-      // El primer clear récord de cada campeón, de la hoja comunitaria.
-      { key: "clears", path: "/clears", label: "Clears", icon: <RouteIcon {...NAV_ICON} /> },
+      {
+        key: "patterns", path: "/patterns", label: "Patterns", icon: <ChartNoAxesColumn {...NAV_ICON} />,
+        // Tu mano partida a partida y frente a la regla de 45° de DOPA.
+        tabs: [{ path: "/patterns", label: "Patterns" }, { path: "/clicks", label: "Your clicks" }],
+      },
+      {
+        key: "practice", path: "/training", label: "Practice", icon: <Target {...NAV_ICON} />,
+        // Clears: el primer clear récord de cada campeón, de la hoja comunitaria.
+        tabs: [{ path: "/training", label: "Training" }, { path: "/clears", label: "Clears" }],
+      },
     ],
   },
   {
     label: "Tools",
-    items: [
-      // "Analysis" a secas se confundia con el analisis de una partida grabada.
-      { key: "vod", path: "/vod", label: "Video analysis", icon: <ScanSearch {...NAV_ICON} /> },
-      { key: "settings", path: "/settings", label: "Settings", icon: <Settings2 {...NAV_ICON} /> },
-    ],
+    items: [{ key: "settings", path: "/settings", label: "Settings", icon: <Settings2 {...NAV_ICON} /> }],
   },
 ];
 const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
+
+/** Todas las pantallas del raíl, con el botón que se enciende en cada una. */
+const SCREENS: (ScreenTab & { nav: NavItem })[] = NAV_ITEMS.flatMap((nav) =>
+  [...(nav.tabs ?? [{ path: nav.path, label: nav.label }]), ...(nav.children ?? [])].map((s) => ({ ...s, nav }))
+);
 
 /** Las pantallas que no tienen nada que decir sin la biblioteca. */
 const NECESITAN_BIBLIOTECA: ReadonlySet<Panel> = new Set<Panel>(["/home", "/review", "/coach", "/patterns", "/clicks"]);
@@ -128,7 +148,7 @@ const NECESITAN_BIBLIOTECA: ReadonlySet<Panel> = new Set<Panel>(["/home", "/revi
 // mira lo que quedó de ella): fuera de ahí no tiene nada que enseñar.
 const CHAMP_SELECT_ITEM = {
   path: CHAMP_SELECT_PATH,
-  label: "Champ select",
+  label: "Draft",
   icon: <Swords {...NAV_ICON} />,
 };
 
@@ -280,9 +300,9 @@ export const App: React.FC = () => {
     navigate(path);
   };
 
-  const matchedNav = NAV_ITEMS.find(n => currentPath.startsWith(n.path));
-  const activeTabKey: string = matchedNav
-    ? matchedNav.key
+  const pantalla = SCREENS.find((s) => currentPath.startsWith(s.path));
+  const activeTabKey: string = pantalla
+    ? pantalla.nav.key
     : currentPath.startsWith("/settings")
       ? "settings"
       : onChampSelect
@@ -294,7 +314,11 @@ export const App: React.FC = () => {
       ? "/settings"
       : onChampSelect
         ? "/champ-select"
-        : ((matchedNav?.path ?? "/home") as Panel);
+        : ((pantalla?.path ?? "/home") as Panel);
+
+  // Un botón con pantallas hermanas vuelve a la última que se miró de ellas.
+  const ultimaHermana = useRef<Partial<Record<Tab, string>>>({});
+  if (pantalla?.nav.tabs) ultimaHermana.current[pantalla.nav.key] = pantalla.path;
 
   // Los paneles se quedan montados una vez visitados para no perder su estado (el
   // punto del vídeo, el scroll), pero no se montan de entrada: al abrir la app solo
@@ -344,7 +368,7 @@ export const App: React.FC = () => {
           {/* La cabecera (campeón, resultado, clip y error) la pinta el
               propio reproductor: es quien sabe la duración real del vídeo
               y tiene el recortador a mano. */}
-          <VideoPlayer match={selectedVod} onBack={() => setSelectedVod(null)} backLabel={t("Video analysis")} />
+          <VideoPlayer match={selectedVod} onBack={() => setSelectedVod(null)} backLabel={t("Imported videos")} />
         </div>
       ) : (
         <VodGallery onSelectMatch={setSelectedVod} />
@@ -416,7 +440,8 @@ export const App: React.FC = () => {
 
   const panel = (path: Panel, content: React.ReactNode) => {
     const active = activePanel === path;
-    const etiqueta = t([...NAV_ITEMS, CHAMP_SELECT_ITEM].find((n) => n.path === path)?.label ?? "Section");
+    const etiqueta = t([...SCREENS, CHAMP_SELECT_ITEM].find((n) => n.path === path)?.label ?? "Section");
+    const hermanas = SCREENS.find((s) => s.path === path)?.nav.tabs ?? null;
     return (
       <Shown
         key={path}
@@ -434,11 +459,13 @@ export const App: React.FC = () => {
           <ErrorBoundary name={etiqueta}>
             {/* Solo la pantalla visible pinta su título en la barra. */}
             <PanelActiveContext.Provider value={active}>
-              {sinBiblioteca && NECESITAN_BIBLIOTECA.has(path) ? (
-                <LibraryError title={etiqueta} detail={matchesError} retrying={matchesLoading} onRetry={refreshMatches} />
-              ) : (
-                content
-              )}
+              <ScreenTabsContext.Provider value={hermanas}>
+                {sinBiblioteca && NECESITAN_BIBLIOTECA.has(path) ? (
+                  <LibraryError title={etiqueta} detail={matchesError} retrying={matchesLoading} onRetry={refreshMatches} />
+                ) : (
+                  content
+                )}
+              </ScreenTabsContext.Provider>
             </PanelActiveContext.Provider>
           </ErrorBoundary>
         ) : null}
@@ -492,15 +519,14 @@ export const App: React.FC = () => {
         />
       )}
       <div className="app-body" style={styles.appContainer}>
-      {/* Raíl de A: sube hasta arriba con la marca y solo lleva iconos, siempre
-          (ya no se pliega con el reproductor: mide lo mismo que plegado). El
-          nombre de cada sección sale al pasar el ratón o con el teclado. */}
+      {/* Raíl de A: sube hasta arriba con la marca. Cada sección lleva su icono
+          y, debajo, su nombre; mide siempre lo mismo. */}
       <nav className="rail" aria-label={t("Sections")}>
         <div className="rail__brand" data-tauri-drag-region>
           <BrandMark size={30} />
         </div>
         <div className="rail__nav" ref={railNavRef}>
-          {/* El círculo de la sección activa: uno solo que se desplaza hasta el
+          {/* La lámina de la sección activa: una sola que se desplaza hasta el
               botón activo (ver `colocarPildora`). */}
           <span ref={pildoraRef} className="rail__pill" aria-hidden="true" />
           {(!!champSelect || onChampSelect) && (
@@ -511,7 +537,6 @@ export const App: React.FC = () => {
                 onClick={(e) => goTo(CHAMP_SELECT_ITEM.path, originOf(e))}
                 className={`nav-btn${onChampSelect ? " nav-btn--active" : ""}`}
                 aria-current={onChampSelect ? "page" : undefined}
-                aria-label={t(CHAMP_SELECT_ITEM.label)}
               >
                 {CHAMP_SELECT_ITEM.icon}
                 <span className="nav-btn__label">{t(CHAMP_SELECT_ITEM.label)}</span>
@@ -529,11 +554,12 @@ export const App: React.FC = () => {
                   <button
                     key={item.key}
                     type="button"
-                    onClick={(e) => goTo(item.path, originOf(e))}
-                    onPointerEnter={() => TROZOS[item.path]?.forEach((x) => { x.precargar().catch(() => {}); })}
+                    onClick={(e) => goTo(ultimaHermana.current[item.key] ?? item.path, originOf(e))}
+                    onPointerEnter={() =>
+                      (item.tabs ?? [item]).forEach((s) => TROZOS[s.path]?.forEach((x) => { x.precargar().catch(() => {}); }))
+                    }
                     className={`nav-btn${activo ? " nav-btn--active" : ""}`}
                     aria-current={activo ? "page" : undefined}
-                    aria-label={label}
                   >
                     {item.icon}
                     <span className="nav-btn__label">{label}</span>

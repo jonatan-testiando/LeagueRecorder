@@ -293,11 +293,11 @@
 .mdp-cta__kbd { font-weight: 500; }
 .mdp-actions__row { display: flex; gap: var(--space-2); }
 .mdp-actions__row > .btn { flex: 1 1 0; min-width: 0; height: 28px; padding-top: 0; padding-bottom: 0; }
-/* Abrir carpeta: texto con icono, sin filo. Eliminar: el rojo suave en
-   reposo, que es lo que es. Dos clases para ganar al primitivo, que se carga
-   después. */
-.mdp .mdp-quiet { border-color: transparent; }
-.mdp .mdp-del { background: var(--loss-soft); color: var(--loss-ink); }
+/* Abrir carpeta y «···»: sin filo. Dos clases para ganar al primitivo, que se
+   carga después. */
+.mdp .mdp-quiet,
+.mdp .mdp-more { border-color: transparent; }
+.mdp .mdp-actions__row > .mdp-more { flex: none; width: 40px; padding: 0; justify-content: center; }
 
 /* Ventana baja (720-820 px): un escalón más prieto para que los momentos por
    revisar sigan a la vista sin hacer scroll. */

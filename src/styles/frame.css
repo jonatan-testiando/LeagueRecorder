@@ -1,8 +1,8 @@
 /* =========================================================================
    Piel A · el marco (2026-10-29). El raíl del launcher de Riot: sube hasta
-   arriba con la marca, solo iconos (72 px) y el nombre de cada sección en
-   una etiqueta que sale al pasar el ratón o con el teclado. Ya no se pliega
-   con el reproductor: mide siempre lo mismo. La barra de título va a su
+   arriba con la marca y mide siempre 72 px. Siete secciones, cada una con su
+   icono y su nombre debajo: solo con iconos había que pasar el ratón para
+   saber cuál era cuál. La barra de título va a su
    derecha, sobre el fondo, sin franja ni filo.
    ========================================================================= */
 .app-col {
@@ -17,7 +17,6 @@
   padding: 14px 12px 12px;
   background: var(--sunken);
   box-shadow: none;
-  /* Las etiquetas salen fuera del raíl: nada de recortes. */
   overflow: visible;
   clip-path: none;
   transition: none;
@@ -34,22 +33,23 @@
 .rail__nav {
   align-items: center;
   width: 100%;
-  gap: 6px;
+  gap: 4px;
 }
 .nav-btn {
-  width: 48px;
-  height: 48px;
+  width: 64px;
+  height: 52px;
   padding: 0;
-  gap: 0;
+  flex-direction: column;
+  gap: 4px;
   justify-content: center;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-lg);
 }
 .nav-btn > svg { position: relative; }
 .nav-btn--active {
   background: transparent;
   box-shadow: none;
 }
-/* El círculo de la sección activa: uno solo, que se desplaza hasta el botón
+/* La lámina de la sección activa: una sola, que se desplaza hasta el botón
    activo con un muelle sin rebote. Lo coloca App (`colocarPildora`) con
    `transform`, que anima el compositor: ni layout ni JS por fotograma. La
    curva es la de un muelle con amortiguamiento crítico, 1 − (1 + kt)·e^(−kt)
@@ -59,9 +59,9 @@
   position: absolute;
   left: 0;
   top: 0;
-  width: 48px;
-  height: 48px;
-  border-radius: var(--radius-full);
+  width: 64px;
+  height: 52px;
+  border-radius: var(--radius-lg);
   background: var(--raised);
   box-shadow: inset 0 1px 0 var(--rim);
   opacity: 0;
@@ -72,65 +72,20 @@
 @media (prefers-reduced-motion: reduce) {
   .rail__pill { transition: none; }
 }
-/* La etiqueta, ahora emergente: aparece a los 300 ms (pasar por encima no
-   la dispara) y al instante con el teclado. */
+/* El nombre, bajo el icono. 11 px: «Biblioteca» cabe entera en los 64. */
 .rail .nav-btn__label {
-  position: absolute;
-  left: calc(100% + 12px);
-  top: 50%;
+  position: relative;
   flex: none;
-  padding: 6px 12px;
-  border-radius: var(--radius-full);
-  background: var(--overlay);
-  color: var(--text);
-  font-size: var(--fs-13);
-  font-weight: 700;
-  line-height: 16px;
-  white-space: nowrap;
-  overflow: visible;
-  pointer-events: none;
-  z-index: 40;
-  box-shadow: var(--shadow-2), inset 0 0 0 1px var(--hair);
-  opacity: 0;
-  transform: translate(-4px, -50%) scale(0.97);
-  transform-origin: left center;
-  transition:
-    opacity var(--t-quick-exit) var(--e-out),
-    transform var(--t-quick-exit) var(--e-out);
-}
-.rail .nav-btn:hover .nav-btn__label {
-  opacity: 1;
-  transform: translate(0, -50%) scale(1);
-  transition:
-    opacity var(--t-quick) var(--e-out) 300ms,
-    transform var(--t-quick) var(--e-out) 300ms;
-}
-.rail .nav-btn:focus-visible .nav-btn__label {
-  opacity: 1;
-  transform: translate(0, -50%) scale(1);
-  transition-delay: 0s;
-}
-/* Partidas por revisar: la insignia roja del launcher, bajo el icono. */
-.rail .nav-btn__count {
-  position: absolute;
-  bottom: 1px;
-  left: 50%;
-  transform: translateX(-50%);
-  min-width: 18px;
-  height: 15px;
-  padding: 0 5px;
+  max-width: 100%;
   font-size: 11px;
-  font-weight: 800;
-  line-height: 15px;
-  text-align: center;
-  color: #f2efe9;
-  background: #d4002a;
-  box-shadow: 0 0 0 2px var(--sunken);
+  font-weight: 600;
+  line-height: 14px;
+  letter-spacing: 0;
 }
 .rail .nav-btn__live {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 6px;
+  right: 14px;
   margin: 0;
   box-shadow: 0 0 0 2px var(--sunken);
 }
@@ -164,21 +119,14 @@
   font-size: 0;
 }
 .rail .updpill .updpill__dot { margin: 0; }
-/* Ventana baja: las doce secciones (con la selección de campeón) y los cuatro
-   filos piden 879 px de alto con botones de 48. El raíl no puede desplazarse
-   (sus etiquetas salen por fuera), así que encogen los botones y su aire: a
-   680, el mínimo de la ventana, Ajustes quedaba fuera y no se podía pulsar.
-   La píldora mide lo que el botón activo y se recoloca sola (App). */
-@media (max-height: 880px) {
-  .rail__nav { gap: 4px; }
-  .nav-btn { width: 42px; height: 42px; }
-  .rail .nav-grp { margin: 6px auto; }
-}
+/* Ventana baja: con la selección de campeón son ocho botones y tres filos. A
+   680, el mínimo de la ventana, caben con los botones algo más bajos. La lámina
+   mide lo que el botón activo y se recoloca sola (App). */
 @media (max-height: 768px) {
+  .rail__brand { margin-bottom: 8px; }
   .rail__nav { gap: 2px; }
-  .nav-btn { width: 36px; height: 36px; }
-  .rail .nav-grp { margin: 4px auto; }
-  .rail .nav-btn__live { top: 4px; right: 4px; }
+  .nav-btn { height: 46px; gap: 2px; }
+  .rail .nav-grp { margin: 5px auto; }
 }
 
 .titlebar {
@@ -273,6 +221,23 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Las pantallas hermanas (Clips y Errores): el mismo título, apagado. No
+   ceden: si falta sitio, cede el censo. */
+.screen-title__txt > .screen-title__sib { flex: none; }
+.screen-title__txt:has(.screen-title__sib) > h1 { flex: none; }
+.screen-title__sib {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+  transition: color var(--t-hover) var(--e-color);
+}
+.screen-title__sib:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .screen-title__sib:hover { color: var(--text); }
+}
 .screen-title__sub {
   margin: 0;
   font-size: var(--fs-13);
@@ -293,9 +258,8 @@
 .screen-title__extra .btn--icon[aria-expanded="true"] { background: var(--raised); color: var(--text); }
 
 /* Miga de las pantallas de detalle (una partida, un clip, un error): la
-   lista de la que vienes, que vuelve a ella, y lo que estás viendo. Si no
-   cabe, cede el nombre de la lista; lo demás no cede, salvo un nombre que
-   escribe el usuario (`--fit`), que puede ser largo. */
+   flecha que vuelve a la lista y lo que estás viendo. Nada cede, salvo un
+   nombre que escribe el usuario (`--fit`), que puede ser largo. */
 .crumb {
   display: flex;
   align-items: center;
@@ -303,23 +267,29 @@
   min-width: 0;
   max-width: 100%;
 }
-.crumb__back {
-  flex: 0 10 auto;
-  min-width: 0;
+/* La chapa de LP, entera o nada: si no cabe pasa a una segunda línea que no se
+   ve, en vez de quedarse cortada por la mitad. */
+.screen-title__txt > .screen-title__h1:has(.vp-top__lp) { flex-shrink: 0; max-width: 100%; }
+.crumb:has(.vp-top__lp) {
+  flex-wrap: wrap;
+  height: 28px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.crumb__back {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-full);
   background: none;
-  font: inherit;
   color: var(--muted);
   cursor: pointer;
-  transition: color var(--t-hover) var(--e-color);
+  transition: color var(--t-hover) var(--e-color), background-color var(--t-hover) var(--e-color);
 }
-.crumb__back:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.crumb__sep { flex: none; color: var(--faint); }
+.crumb__back:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .crumb__face {
   width: 22px;
   height: 22px;
@@ -331,8 +301,6 @@
 }
 .crumb__name { flex: none; }
 .crumb__name--fit { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* Con un nombre largo que ya cede, la lista se queda entera: es una palabra. */
-.crumb:has(.crumb__name--fit) .crumb__back { flex: none; }
 @media (hover: hover) and (pointer: fine) {
-  .crumb__back:hover { color: var(--text); }
+  .crumb__back:hover { color: var(--text); background: var(--raised); }
 }

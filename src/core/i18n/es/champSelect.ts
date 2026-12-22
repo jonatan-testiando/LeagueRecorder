@@ -2,7 +2,7 @@
 const champSelect: Record<string, string> = {
   // Selección de campeón (champ_select.rs, ChampSelectPanel)
   "Now": "Ahora",
-  "Champ select": "Selección",
+  "Draft": "Selección",
   "Tier: iTero's cuts (S+ from 54%) on your win rate adjusted for the sample. With few games it stays close to your average.":
     "Tier: los cortes de iTero (S+ desde el 54%) sobre tus victorias ajustadas por la muestra. Con pocas partidas se queda cerca de tu media.",
   "When you enter champion select in the League client, this shows your record against your lane opponent, your pool for the role and your plan. Nothing here shows in the game.":

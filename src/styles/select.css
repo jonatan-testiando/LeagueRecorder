@@ -80,3 +80,19 @@
 .select-menu__opt[aria-disabled] { color: var(--faint); cursor: default; }
 .select-menu__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .select-menu__check { flex: none; color: var(--cool); }
+
+/* --- menú de acciones («···», ui/Menu.tsx) -------------------------------- */
+.select-menu--right { transform-origin: top right; }
+.select-menu--right[data-up] { transform-origin: bottom right; }
+.select-menu__act {
+  width: 100%;
+  border: 0;
+  background: none;
+  font-family: var(--font-sans);
+  text-align: left;
+}
+.select-menu__act svg { flex: none; }
+.select-menu__act .u-kbd { margin-left: var(--space-3); }
+.select-menu__act:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--text) 7%, transparent); outline: none; }
+.select-menu__act--danger { color: var(--loss-ink); }
+.select-menu__act--danger:is(:hover, :focus-visible) { background: var(--loss-soft); }

@@ -746,6 +746,11 @@
       free_bytes: Number(new URLSearchParams(location.search).get("disk") || 412) * 1024 ** 3,
       drive_total_bytes: 1863 * 1024 ** 3,
     }),
+    // Con 159 GB ocupados en vídeos de unos 2,5 GB, más o menos lo que diría el backend.
+    preview_storage_limits: ({ maxStorageGb, autoPruneDays }) => {
+      const videos = Math.max(0, Math.ceil((159 - maxStorageGb) / 2.5), autoPruneDays > 0 && autoPruneDays < 30 ? 4 : 0);
+      return { videos, bytes: videos * 2.5 * 1024 ** 3 };
+    },
     get_app_config: () => ({ ...CONFIG }),
     // El parche del backend: solo toca lo que se le pasa. Guardarlo de verdad
     // es lo que permite ver el asistente cambiar de idioma y de región y que

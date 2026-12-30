@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
-import { getRecorderStatus, startManualRecording, stopManualRecording, getAudioStatus, getVideoSettings, setVideoSettings, getAppConfig, setAppConfig, getUiScale, checkRiotKey, getDiskUsage, getHotkeys, setHotkeys, exportBackup, importBackup, rebuildIndex, getMinimapDetection, getLcuStatus, AppConfig, type DiskSpaceInfo, type HotkeyConfig, type HudSettings, type LcuStatus, type MaintenanceProgress } from "../../../core/tauri-ipc";
+import { getRecorderStatus, startManualRecording, stopManualRecording, getAudioStatus, getVideoSettings, setVideoSettings, getAppConfig, setAppConfig, getUiScale, checkRiotKey, getDiskUsage, previewStorageLimits, getHotkeys, setHotkeys, exportBackup, importBackup, rebuildIndex, getMinimapDetection, getLcuStatus, AppConfig, type DiskSpaceInfo, type HotkeyConfig, type HudSettings, type LcuStatus, type MaintenanceProgress } from "../../../core/tauri-ipc";
 import { formatDecimal, withPercent } from "../../../core/benchmarkFormat";
 import { queueKey } from "../../../core/matchStats";
 // La lista de regiones se comparte con el asistente de primer arranque.
@@ -300,7 +300,7 @@ export const SettingsPanel: React.FC = () => {
   const [upToDate, setUpToDate] = useState<boolean>(false);
   // Lo que el backend ya ha bajado por su cuenta y espera a que digas cuándo.
   const [pending, setPending] = useState<PendingUpdate | null>(null);
-  const { showError, showSuccess, showConfirm } = useDialog();
+  const { showError, showConfirm } = useDialog();
   const { toast } = useToast();
   const { lang, setLang, t } = useLang();
   const { theme, setTheme } = useTheme();
@@ -473,10 +473,55 @@ export const SettingsPanel: React.FC = () => {
       confirmText: t("Reset"),
     });
     if (!ok) return;
-    setStorageDraft(String(STORAGE_DEFAULTS.max_storage_gb));
-    setPruneDraft(String(STORAGE_DEFAULTS.auto_prune_days));
-    await handleSaveConfig({ ...STORAGE_DEFAULTS });
-    refreshDisk();
+    await guardarLimites(STORAGE_DEFAULTS);
+  };
+
+  /**
+   * Guarda la cuota y la antigüedad. Bajarlas borra vídeos en la siguiente
+   * pasada de limpieza, sin más aviso y sin papelera: si se va a llevar alguno,
+   * se dice cuántos y cuánto pesan antes de guardar. Si no, no se pregunta.
+   */
+  const guardarLimites = async (patch: Partial<typeof STORAGE_DEFAULTS>) => {
+    if (!config) return;
+    const antes = { max_storage_gb: config.max_storage_gb, auto_prune_days: config.auto_prune_days };
+    const nuevo = { ...antes, ...patch };
+    const pintar = (v: typeof antes) => {
+      setStorageDraft(String(v.max_storage_gb));
+      setPruneDraft(String(v.auto_prune_days));
+    };
+    pintar(nuevo);
+    const aprieta =
+      nuevo.max_storage_gb < antes.max_storage_gb ||
+      (nuevo.auto_prune_days > 0 && (antes.auto_prune_days === 0 || nuevo.auto_prune_days < antes.auto_prune_days));
+    try {
+      if (aprieta) {
+        const { videos, bytes } = await previewStorageLimits(nuevo.max_storage_gb, nuevo.auto_prune_days);
+        if (videos > 0) {
+          const vars = { n: videos, size: formatDecimal(bytes / 1024 ** 3, 1) };
+          const ok = await showConfirm({
+            title: t("This will delete videos"),
+            message:
+              videos === 1
+                ? t("With these limits 1 video ({size} GB) is deleted within the hour, and it can't be recovered. Stats, notes and clips stay.", vars)
+                : t("With these limits {n} videos ({size} GB) are deleted within the hour, the oldest first, and they can't be recovered. Stats, notes and clips stay.", vars),
+            confirmText: t("Save and delete"),
+            destructive: true,
+          });
+          if (!ok) {
+            pintar(antes);
+            return;
+          }
+        }
+      }
+      await setAppConfig(nuevo);
+      setConfig((prev) => (prev ? { ...prev, ...nuevo } : prev));
+      // La barra de la cuota se queda mintiendo si no se relee: es el mismo
+      // número que se acaba de cambiar.
+      refreshDisk();
+    } catch (e) {
+      pintar(antes);
+      showError(t("Error: {msg}", { msg: String(e) }));
+    }
   };
 
   const handlePickDirectory = async () => {
@@ -576,13 +621,17 @@ export const SettingsPanel: React.FC = () => {
       // La biblioteca se relee: si no, las partidas recién restauradas no
       // aparecen hasta cambiar de pantalla y volver.
       useAppStore.getState().refreshMatches().catch(() => {});
-      await showSuccess(
-        t("Backup restored. Games completed: {n} · recreated without video: {m} · skipped: {s}", {
+      toast({
+        tone: "success",
+        title: t("Backup restored"),
+        body: t("Games completed: {n} · recreated without video: {m} · skipped: {s}", {
           n: r.restored,
           m: r.created_without_video,
           s: r.skipped,
-        })
-      );
+        }),
+        // Tres cifras que se leen una vez y no vuelven a salir.
+        duration: 0,
+      });
     } catch (e) {
       showError(t("Couldn't import the backup: {msg}", { msg: String(e) }));
     } finally {
@@ -696,7 +745,7 @@ export const SettingsPanel: React.FC = () => {
       // Decía "la sección Partidas", que ya no existe: ese panel es Biblioteca.
       setStatusMsg(t("Clip saved successfully. Check the Library section."));
       setManualId("");
-      showSuccess(t("Clip saved successfully."));
+      toast({ tone: "success", title: t("Clip saved successfully.") });
     } catch (err) {
       setStatusMsg(t("Failed to stop: {msg}", { msg: String(err) }));
       showError(t("Failed to stop: {msg}", { msg: String(err) }));
@@ -737,7 +786,7 @@ export const SettingsPanel: React.FC = () => {
       } else {
         setUpToDate(true);
         setUpdateMsg(t("Your app is already on the latest version."));
-        showSuccess(t("Your app is already up to date."));
+        toast({ tone: "success", title: t("Your app is already up to date.") });
       }
     } catch (err) {
       console.error(err);
@@ -985,11 +1034,7 @@ export const SettingsPanel: React.FC = () => {
             value={storageDraft}
             onChange={(e) => setStorageDraft(e.target.value)}
             onBlur={() => {
-              const gb = clampStorageGb(storageDraft);
-              setStorageDraft(String(gb));
-              // La barra de la cuota se queda mintiendo si no se relee: es el
-              // mismo número que se acaba de cambiar.
-              handleSaveConfig({ max_storage_gb: gb }).then(refreshDisk).catch(() => {});
+              guardarLimites({ max_storage_gb: clampStorageGb(storageDraft) });
             }}
           />
         </Row>
@@ -1005,9 +1050,7 @@ export const SettingsPanel: React.FC = () => {
             value={pruneDraft}
             onChange={(e) => setPruneDraft(e.target.value)}
             onBlur={() => {
-              const days = clampPruneDays(pruneDraft);
-              setPruneDraft(String(days));
-              handleSaveConfig({ auto_prune_days: days });
+              guardarLimites({ auto_prune_days: clampPruneDays(pruneDraft) });
             }}
           />
         </Row>

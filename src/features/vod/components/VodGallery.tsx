@@ -10,6 +10,7 @@ import { Button } from "../../../components/ui/Button";
 import { Chip } from "../../../components/ui/Chip";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { useDialog } from "../../../components/ui/DialogProvider";
+import { useToast } from "../../../components/ui/Toaster";
 import { useT } from "../../../core/LanguageProvider";
 import { clock, matchAge } from "../../../core/time";
 import { CrumbBack, ScreenTitle } from "../../../components/ScreenTitle";
@@ -38,11 +39,12 @@ export const VodGallery: React.FC<VodGalleryProps> = ({ onSelectMatch }) => {
   const [vods, setVods] = useState<MatchMetadata[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [statusText, setStatusText] = useState("");
-  const [hardwareInfo, setHardwareInfo] = useState("");
+  const [gpu, setGpu] = useState(false);
   const [progressPct, setProgressPct] = useState<number | null>(null);
   const t = useT();
   const navigate = useNavigate();
-  const { showConfirm, showError, showAlert } = useDialog();
+  const { showConfirm, showError } = useDialog();
+  const { toast } = useToast();
 
   /** Relee lo que hay en disco. Es la única fuente de la lista. */
   const reloadVods = useCallback(async () => {
@@ -61,7 +63,8 @@ export const VodGallery: React.FC<VodGalleryProps> = ({ onSelectMatch }) => {
     });
 
     const unlistenHardware = listen<string>("hardware_info", (event) => {
-      setHardwareInfo(event.payload);
+      // El backend manda «Aceleracion GPU Activa: True|False».
+      setGpu(/true/i.test(event.payload));
     });
 
     const unlistenPct = listen<number>("vod_progress_pct", (event) => {
@@ -111,7 +114,7 @@ export const VodGallery: React.FC<VodGalleryProps> = ({ onSelectMatch }) => {
       await cancelVod();
       // Cancelar sin decir nada dejaba la pantalla igual que si no hubieras
       // pulsado: el análisis tarda en soltarse y no hay señal de que te haya oído.
-      await showAlert(t("Analysis cancelled. Nothing was saved."));
+      toast({ title: t("Analysis cancelled. Nothing was saved.") });
     } catch (err) {
       showError(t("Couldn't cancel the analysis: {msg}", { msg: String(err) }));
     }
@@ -142,7 +145,6 @@ export const VodGallery: React.FC<VodGalleryProps> = ({ onSelectMatch }) => {
     }
   };
 
-  const gpu = hardwareInfo.trim().length > 0;
   // Hasta el primer porcentaje (el modelo tarda en cargar) la barra está a 0:
   // es lo que hay, y el texto de estado de debajo dice en qué anda.
   const pct = Math.min(100, Math.max(0, progressPct ?? 0));
@@ -174,8 +176,8 @@ export const VodGallery: React.FC<VodGalleryProps> = ({ onSelectMatch }) => {
             {/* La insignia de GPU se queda puesta cuando el backend la anuncia:
                 saber con qué se analiza es lo que explica el tiempo de espera. */}
             {gpu && (
-              <Chip tone="outline" icon={<Zap size={12} />} title={hardwareInfo} className="vod-gpu">
-                <span className="vod-gpu__text">{t("GPU")} · {hardwareInfo}</span>
+              <Chip tone="outline" icon={<Zap size={12} />} className="vod-gpu">
+                <span className="vod-gpu__text">{t("GPU")}</span>
               </Chip>
             )}
           </div>
@@ -183,8 +185,8 @@ export const VodGallery: React.FC<VodGalleryProps> = ({ onSelectMatch }) => {
           {/* Lo que de verdad se pregunta al pulsar: cuánto va a tardar. */}
           <p className="vod-import__hint t-small">
             {gpu
-              ? t("With the GPU this runs at roughly the length of the video.")
-              : t("On CPU this takes about 1.5× the length of the video. You can keep using the app.")}
+              ? t("With the GPU this takes about a quarter of the length of the video.")
+              : t("This takes about a quarter of the length of the video with a graphics card, and about its full length without one. You can keep using the app.")}
           </p>
 
           {/* Tarda minutos: barra con porcentaje, no un icono girando. */}

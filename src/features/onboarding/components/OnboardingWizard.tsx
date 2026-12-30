@@ -238,6 +238,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onDone }) =>
                   <Select
                     id="onb-region"
                     className="select--block"
+                    // La fila es una columna: el `flex: 1` de --block mandaba
+                    // sobre el alto y dejaba el selector en 22 px.
+                    style={{ flex: "none" }}
                     value={config?.riot_platform ?? AUTO_PLATFORM}
                     disabled={config === null}
                     onChange={(v) => guardar({ riot_platform: v })}

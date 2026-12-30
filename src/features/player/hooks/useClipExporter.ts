@@ -5,6 +5,7 @@ import { exportErrorClip } from "../../../core/tauri-ipc";
 import { useAppStore } from "../../../store/useAppStore";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useDialog } from "../../../components/ui/DialogProvider";
+import { useToast } from "../../../components/ui/Toaster";
 import { useT } from "../../../core/LanguageProvider";
 
 export type ExportType = "clip" | "error";
@@ -28,7 +29,8 @@ export function useClipExporter(match: MatchMetadata) {
   const [exportType, setExportType] = useState<ExportType>("clip");
   const [errorNote, setErrorNote] = useState<string>("");
 
-  const { showConfirm, showError } = useDialog();
+  const { showError } = useDialog();
+  const { toast } = useToast();
   const t = useT();
 
   /** Abre (o cierra) el recortador centrado en el instante actual. */
@@ -72,23 +74,22 @@ export function useClipExporter(match: MatchMetadata) {
       }
       setIsClippingMode(false);
       // "Exported successfully!" no decía dónde: el fichero existía y no había
-      // forma de llegar a él sin buscarlo. Ahora se enseña la ruta y se ofrece
-      // abrir la carpeta.
-      const abrir = await showConfirm({
+      // forma de llegar a él sin buscarlo. Se enseña la ruta y se ofrece abrir
+      // la carpeta, en un aviso: no hay nada que decidir para seguir viendo.
+      toast({
+        tone: "success",
         title: t("Clip exported"),
-        message: destino ? t("Saved to {path}", { path: destino }) : t("Saved to your clips folder."),
-        confirmText: t("Reveal in folder"),
-        cancelText: t("Done"),
+        body: destino ? t("Saved to {path}", { path: destino }) : t("Saved to your clips folder."),
+        action: destino
+          ? { label: t("Reveal in folder"), onClick: () => { revealItemInDir(destino).catch(() => {}); } }
+          : undefined,
       });
-      if (abrir && destino) {
-        await revealItemInDir(destino).catch(() => {});
-      }
     } catch (err) {
       showError(t("Couldn't export the clip: {msg}", { msg: String(err) }));
     } finally {
       setIsExporting(false);
     }
-  }, [isExporting, clipStart, clipEnd, exportType, errorNote, match.id, match.video_path, showConfirm, showError, t]);
+  }, [isExporting, clipStart, clipEnd, exportType, errorNote, match.id, match.video_path, toast, showError, t]);
 
   return {
     isClippingMode,

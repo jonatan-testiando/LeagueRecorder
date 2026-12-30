@@ -6,7 +6,7 @@ const reproductorQuiz: Record<string, string> = {
   "blind": "sin mirar",
   "No notes yet. Write one below and it anchors to the current minute of the video.":
     "Aún no hay notas. Escribe una abajo y se anclará al minuto actual del vídeo.",
-  "Delete note": "Eliminar nota",
+  "Delete note": "Borrar nota",
   "Note this moment…": "Comenta este momento…",
   "Export video clip": "Exportar clip de vídeo",
   "Write a note about this mistake…": "Escribe una nota sobre este error…",

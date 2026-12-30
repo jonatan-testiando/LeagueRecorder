@@ -16,8 +16,13 @@ const galerias: Record<string, string> = {
   "Camera history": "Historial de cámara",
   "Cancelling…": "Cancelando…",
   "Clip exported": "Clip exportado",
-  "Clip uploaded. The link is on your clipboard.":
-    "Clip subido. El enlace está en el portapapeles.",
+  "Clip uploaded": "Clip subido",
+  "The link is on your clipboard.": "El enlace está en el portapapeles.",
+  "The link is next to the clip.": "El enlace está junto al clip.",
+  "Goes to catbox.moe. Anyone with the link can watch it, and it can't be deleted from here.":
+    "Se sube a catbox.moe. Cualquiera con el enlace puede verlo y no se puede borrar desde aquí.",
+  "Goes to litterbox.catbox.moe. Anyone with the link can watch it until it expires.":
+    "Se sube a litterbox.catbox.moe. Cualquiera con el enlace puede verlo hasta que caduque.",
   "Close": "Cerrar",
   "Confirm action": "Confirmar acción",
   "Copy link": "Copiar enlace",
@@ -47,8 +52,8 @@ const galerias: Record<string, string> = {
   "Couldn't save the note: {msg}": "No se pudo guardar la nota: {msg}",
   "Couldn't upload the clip: {msg}": "No se pudo subir el clip: {msg}",
   "Decision Making": "Decisiones",
-  "Delete analysis": "Eliminar análisis",
-  "Delete the {champion} game": "Eliminar la partida de {champion}",
+  "Delete analysis": "Borrar análisis",
+  "Delete the {champion} game": "Borrar la partida de {champion}",
   "Done": "Hecho",
   "Edit note": "Editar nota",
   "Error category": "Categoría del error",
@@ -77,13 +82,13 @@ const galerias: Record<string, string> = {
   "No errors match this filter": "Ningún error coincide con el filtro",
   "No favourite clips yet": "Aún no hay clips favoritos",
   "No videos analysed yet": "Aún no has analizado ningún vídeo",
-  "Note deleted": "Nota eliminada",
+  "Note deleted": "Nota borrada",
   "Note saved": "Nota guardada",
   "Note updated": "Nota actualizada",
   "Notice": "Aviso",
   "Oldest": "Antiguas",
-  "On CPU this takes about 1.5× the length of the video. You can keep using the app.":
-    "En CPU tarda alrededor de 1,5× lo que dura el vídeo. Puedes seguir usando la app.",
+  "This takes about a quarter of the length of the video with a graphics card, and about its full length without one. You can keep using the app.":
+    "Tarda más o menos la cuarta parte de lo que dura el vídeo si hay tarjeta gráfica, y casi lo que dura si no la hay. Puedes seguir usando la app.",
   "Open in browser": "Abrir en el navegador",
   "Open match": "Abrir partida",
   "Open the game this clip came from": "Abrir la partida de la que salió este clip",
@@ -105,7 +110,7 @@ const galerias: Record<string, string> = {
   "Retry": "Reintentar",
   "Reveal in folder": "Abrir en la carpeta",
   "RECORDING": "GRABANDO",
-  "Saved to your clips folder.": "Guardado en tu carpeta de recortes.",
+  "Saved to your clips folder.": "Guardado en tu carpeta de clips.",
   "Saved to {path}": "Guardado en {path}",
   "Score": "Nota",
   "Share link": "Enlace para compartir",
@@ -120,15 +125,15 @@ const galerias: Record<string, string> = {
   "This note is deleted for good. The clip stays.":
     "La nota se borra para siempre. El clip se queda.",
   "This permanently deletes the analysis of {name} and everything found in it. The original video file is not touched.":
-    "Se eliminará permanentemente el análisis de {name} y todo lo encontrado en él. El vídeo original no se toca.",
+    "Se borrará para siempre el análisis de {name} y todo lo encontrado en él. El vídeo original no se toca.",
   "Try another category, or go back to All.": "Prueba con otra categoría, o vuelve a Todas.",
   "Upload & share": "Subir y compartir",
   "Uploading…": "Subiendo…",
   "Use current time": "Usar el instante actual",
   "Video file missing": "Falta el fichero de vídeo",
   "VS": "VS",
-  "With the GPU this runs at roughly the length of the video.":
-    "Con la GPU tarda más o menos lo que dura el vídeo.",
+  "With the GPU this takes about a quarter of the length of the video.":
+    "Con la gráfica tarda más o menos la cuarta parte de lo que dura el vídeo.",
   "Worst score": "Peor nota",
   "{s}s elapsed": "{s} s transcurridos",
   "{total} deaths · {w} in wins, {l} in losses":

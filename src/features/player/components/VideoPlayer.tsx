@@ -27,6 +27,7 @@ import { Tabs } from "../../../components/ui/Tabs";
 import { ChampionAvatar } from "../../../components/ChampionAvatar";
 import { CrumbBack, ScreenTitle } from "../../../components/ScreenTitle";
 import { useDialog } from "../../../components/ui/DialogProvider";
+import { useToast } from "../../../components/ui/Toaster";
 import { useVideoPlayback } from "../hooks/useVideoPlayback";
 import { useMouseTrailCanvas } from "../hooks/useMouseTrailCanvas";
 import { useClipExporter } from "../hooks/useClipExporter";
@@ -41,6 +42,7 @@ import { useAttribution, useMatchCoach, useMatchPlays } from "../useMatchData";
 import { describeEvent } from "../../../core/eventText";
 import { individualEvents, eventChampion, withChampionNames } from "../../../core/matchEvents";
 import { ddragonUrl } from "../../../core/ddragon";
+import { soltarFocoAlSoltar, teclaDelControl } from "../../../core/teclas";
 import { useLang } from "../../../core/LanguageProvider";
 import { useAppStore, useErrorClips, useMatches } from "../../../store/useAppStore";
 import { movimientoReducido, useCambio } from "../../../core/movimiento";
@@ -378,6 +380,7 @@ const SHORTCUTS: [string, string][] = [
   ["C", "Create clip"],
   ["E", "Mark error"],
   ["M", "Mute"],
+  ["R", "Switch between video and map"],
   ["F", "Fullscreen"],
   ["Esc", "Leave fullscreen"],
 ];
@@ -530,6 +533,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
   const [showEsportsHud, setShowEsportsHud] = useState<boolean>(true);
 
   const { showError } = useDialog();
+  const { toast, dismiss } = useToast();
 
   const videoSrc = streamUrl(match.video_path);
 
@@ -784,8 +788,39 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
     setNewComment("");
   };
 
+  // Una nota se borra al momento, sin preguntar, y el aviso la devuelve: nada
+  // de lo escrito se pierde por un clic de más.
+  const commentsRef = useRef(comments);
+  commentsRef.current = comments;
+  const undoToast = useRef<string | null>(null);
+  // «Deshacer» escribe en la partida abierta: al cambiar de partida, se va.
+  useEffect(() => () => {
+    if (undoToast.current) dismiss(undoToast.current);
+    undoToast.current = null;
+  }, [match.id, dismiss]);
+
   const deleteComment = (idx: number) => {
+    const nota = comments[idx];
+    // La segunda mitad: Intro sobre una nota vacía la borra, y el campo, al
+    // irse, puede pedirlo otra vez.
+    if (!nota || !commentsRef.current.includes(nota)) return;
     persistComments(comments.filter((_, i) => i !== idx));
+    setEditingNote((n) => (n === null || n === idx ? null : n > idx ? n - 1 : n));
+    undoToast.current = toast({
+      tone: "info",
+      title: t("Note deleted"),
+      body: `${gclock(nota.time)} · ${nota.text.length > 80 ? `${nota.text.slice(0, 80).trimEnd()}…` : nota.text}`,
+      action: {
+        label: t("Undo"),
+        onClick: () => {
+          const ahora = commentsRef.current;
+          const i = ahora.findIndex((c) => c.time > nota.time);
+          const pos = i < 0 ? ahora.length : i;
+          persistComments([...ahora.slice(0, pos), nota, ...ahora.slice(pos)]);
+          setEditingNote((n) => (n !== null && n >= pos ? n + 1 : n));
+        },
+      },
+    });
   };
 
   // Editar una nota. Sólo se podía borrar y volver a escribir, que en una nota
@@ -804,11 +839,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
     const text = editingText.trim();
     // Vaciar una nota la borra: es lo que significa dejarla vacía, y evita
     // guardar filas sin contenido que luego no se pueden distinguir.
-    persistComments(
-      text
-        ? comments.map((c, i) => (i === editingNote ? { ...c, text } : c))
-        : comments.filter((_, i) => i !== editingNote)
-    );
+    if (text) persistComments(comments.map((c, i) => (i === editingNote ? { ...c, text } : c)));
+    else deleteComment(editingNote);
     setEditingNote(null);
     setEditingText("");
   };
@@ -1166,11 +1198,34 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
     );
   }, [match.id]);
   useCambio(asideRef, tabN > 0 ? tabN : null, ":scope > :not(.vp-resize):not(.tabs)");
+  // El menú «···» es un <details>, que solo se cierra pulsando su botón: aquí,
+  // también con un clic fuera y con Escape, como el de velocidad.
+  const moreRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      const el = moreRef.current;
+      if (el?.open && !el.contains(e.target as Node)) el.open = false;
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      const el = moreRef.current;
+      if (e.key !== "Escape" || !el?.open) return;
+      if (document.querySelector("[role=dialog][aria-modal=true]")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      el.open = false;
+      el.querySelector("summary")?.focus();
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("keydown", onEsc, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("keydown", onEsc, true);
+    };
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null;
-      const tag = el?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || el?.isContentEditable) return;
+      if (e.defaultPrevented || teclaDelControl(e.key, e.target)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       // Un diálogo abierto encima (el vídeo del récord de jungla, la paleta) se
       // queda sus teclas: si no, la barra espaciadora pausaba tu partida detrás.
@@ -1178,7 +1233,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
       if (!vpRef.current || vpRef.current.getClientRects().length === 0) return;
       const v = videoRef.current;
       if (!v) return;
-      switch (e.key) {
+      // En minúscula: con Bloq Mayús puesto, la M llega como «M».
+      switch (e.key.length === 1 ? e.key.toLowerCase() : e.key) {
         case " ":
         case "k":
           e.preventDefault();
@@ -1661,11 +1717,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
           className="vp-range"
           value={muted ? 0 : volume}
           onChange={handleVolumeChange}
+          onPointerDown={soltarFocoAlSoltar}
           aria-label={t("Volume")}
         />
       </div>
 
-      <details className="tp-more vp-more">
+      <details className="tp-more vp-more" ref={moreRef}>
         <summary title={t("Playback settings")} aria-label={t("Playback settings")}>
           <MoreHorizontal size={18} />
         </summary>
@@ -1700,7 +1757,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ match, onBack, backLab
             <div className="vp-keys">
               {SHORTCUTS.map(([keys, what]) => (
                 <div key={keys} className="vp-keys__row">
-                  <kbd className="u-kbd">{keys}</kbd>
+                  <kbd className="u-kbd">{t(keys)}</kbd>
                   <span>{t(what)}</span>
                 </div>
               ))}

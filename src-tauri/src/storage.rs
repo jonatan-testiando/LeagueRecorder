@@ -1731,6 +1731,80 @@ fn has_favorite_clip(match_id: &str) -> bool {
     false
 }
 
+/// true si la partida pasa de la antigüedad máxima. Una fecha ilegible no
+/// cuenta: no se borra a ciegas.
+fn caducada(fecha: &str, ahora: chrono::NaiveDateTime, dias: u32) -> bool {
+    if dias == 0 {
+        return false;
+    }
+    chrono::NaiveDateTime::parse_from_str(fecha, "%Y-%m-%d %H:%M:%S")
+        .is_ok_and(|dt| ahora.signed_duration_since(dt).num_days() > dias as i64)
+}
+
+/// Lo que pesa el vídeo de una partida: los mismos ficheros que `quitar_video`.
+fn peso_video(dir: &Path, id: &str) -> u64 {
+    ["mp4", "trim.mp4", "orig.mp4"]
+        .iter()
+        .filter_map(|ext| fs::metadata(dir.join(format!("{id}.{ext}"))).ok())
+        .map(|m| m.len())
+        .sum()
+}
+
+/// Lo que se llevaría por delante el borrado automático con unos límites.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct BorradoPrevisto {
+    pub videos: u32,
+    pub bytes: u64,
+}
+
+/// La cuenta de `check_storage_quota` sin borrar nada. `borrables` son las
+/// partidas que el borrado automático puede tocar: (fecha, bytes del vídeo).
+fn prever_borrado(
+    mut borrables: Vec<(String, u64)>,
+    ocupado: u64,
+    limite: u64,
+    dias: u32,
+    ahora: chrono::NaiveDateTime,
+) -> BorradoPrevisto {
+    borrables.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out = BorradoPrevisto::default();
+    // Primero por edad y, con lo que quede, por cuota: el mismo orden que allí.
+    let (viejas, resto): (Vec<_>, Vec<_>) =
+        borrables.into_iter().partition(|(fecha, _)| caducada(fecha, ahora, dias));
+    for (_, bytes) in viejas {
+        out.videos += 1;
+        out.bytes += bytes;
+    }
+    for (_, bytes) in resto {
+        if ocupado.saturating_sub(out.bytes) <= limite {
+            break;
+        }
+        out.videos += 1;
+        out.bytes += bytes;
+    }
+    out
+}
+
+/// Qué vídeos se borrarían con esta cuota y esta antigüedad, para decirlo antes
+/// de guardarlas en Ajustes.
+pub fn borrado_previsto(max_storage_gb: u64, auto_prune_days: u32) -> BorradoPrevisto {
+    let root = get_videos_dir();
+    let borrables = load_all_matches()
+        .into_iter()
+        .filter(is_auto_deletable)
+        .map(|m| (peso_video(&root.join(&m.id), &m.id), m.date))
+        .filter(|(bytes, _)| *bytes > 0)
+        .map(|(bytes, fecha)| (fecha, bytes))
+        .collect();
+    prever_borrado(
+        borrables,
+        tamano_partidas(&root),
+        max_storage_gb.max(MIN_STORAGE_GB) * 1024 * 1024 * 1024,
+        auto_prune_days,
+        chrono::Local::now().naive_local(),
+    )
+}
+
 pub fn check_storage_quota() {
     let cfg = load_config();
     // Un límite de 0 (campo vacío en ajustes, config corrupta) borraría absolutamente
@@ -1748,10 +1822,7 @@ pub fn check_storage_quota() {
             if !is_auto_deletable(&m) {
                 continue;
             }
-            let Ok(dt) = chrono::NaiveDateTime::parse_from_str(&m.date, "%Y-%m-%d %H:%M:%S") else {
-                continue; // fecha ilegible: no la borramos a ciegas
-            };
-            if now.signed_duration_since(dt).num_days() > prune_days as i64 {
+            if caducada(&m.date, now, prune_days) {
                 if let Err(e) = liberar_video(&m.id) {
                     eprintln!("Auto-prune: no se pudo borrar el vídeo de {}: {}", m.id, e);
                 }
@@ -1785,6 +1856,48 @@ pub fn check_storage_quota() {
     }
     if freed > 0 {
         invalidate_disk_cache();
+    }
+}
+
+#[cfg(test)]
+mod cuota_tests {
+    use super::*;
+
+    const AHORA: &str = "2026-12-29 12:00:00";
+
+    fn prever(partidas: &[(&str, u64)], ocupado: u64, limite: u64, dias: u32) -> (u32, u64) {
+        let ahora = chrono::NaiveDateTime::parse_from_str(AHORA, "%Y-%m-%d %H:%M:%S").unwrap();
+        let v = partidas.iter().map(|(f, b)| (f.to_string(), *b)).collect();
+        let r = prever_borrado(v, ocupado, limite, dias, ahora);
+        (r.videos, r.bytes)
+    }
+
+    const TRES: [(&str, u64); 3] = [
+        ("2026-12-28 10:00:00", 30),
+        ("2026-10-01 10:00:00", 10),
+        ("2026-12-01 10:00:00", 20),
+    ];
+
+    #[test]
+    fn si_cabe_no_se_borra_nada() {
+        assert_eq!(prever(&TRES, 60, 60, 0), (0, 0));
+    }
+
+    #[test]
+    fn por_cuota_empieza_por_las_mas_viejas_y_para_al_caber() {
+        assert_eq!(prever(&TRES, 60, 55, 0), (1, 10));
+        assert_eq!(prever(&TRES, 60, 45, 0), (2, 30));
+    }
+
+    #[test]
+    fn por_edad_y_luego_por_cuota_sin_contar_dos_veces() {
+        assert_eq!(prever(&TRES, 60, 60, 60), (1, 10));
+        assert_eq!(prever(&TRES, 60, 45, 60), (2, 30));
+    }
+
+    #[test]
+    fn una_fecha_ilegible_no_caduca() {
+        assert_eq!(prever(&[("ayer", 10)], 10, 60, 1), (0, 0));
     }
 }
 

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
+import { usePantallaCompleta } from "../../core/pantallaCompleta";
 
 /**
  * Selector propio. El `<select>` nativo traía su propio fondo y su propio menú
@@ -70,6 +71,7 @@ export function Select<T extends string>({
   const listId = `${baseId}-list`;
   const optId = (i: number) => `${baseId}-opt-${i}`;
 
+  const pantalla = usePantallaCompleta();
   const btnRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const [open, setOpen] = useState(false);
@@ -267,7 +269,7 @@ export function Select<T extends string>({
               </li>
             ))}
           </ul>,
-          document.body
+          pantalla ?? document.body
         )}
     </>
   );

@@ -15,6 +15,10 @@
   /* La columna vacía no se come los clics de lo que hay detrás. */
   pointer-events: none;
 }
+/* A pantalla completa, por encima de los mandos del vídeo (los tapaba) y con
+   fondo entero: el vidrio claro sobre el vídeo oscuro perdía contraste. */
+:fullscreen > .toasts { bottom: 136px; }
+:fullscreen > .toasts .toast { background: var(--overlay); backdrop-filter: none; }
 .toast-slot {
   position: absolute;
   right: 0;
@@ -111,6 +115,8 @@
   animation-timing-function: linear;
   animation-fill-mode: both;
 }
+/* Con el ratón o el foco encima la cuenta se para (Toaster.tsx). */
+.toast:hover .toast__timer, .toast:focus-within .toast__timer { animation-play-state: paused; }
 @keyframes toast-left {
   from { transform: scaleX(1); }
   to { transform: scaleX(0); }

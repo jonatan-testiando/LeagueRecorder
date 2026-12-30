@@ -45,6 +45,8 @@ export const RecorderAlerts: React.FC = () => {
             tone: "warning",
             title: t("Recording stopped on its own"),
             body: a.detail || t("The rest of the game has no video."),
+            // Pasa jugando, con la app detrás: a los 6 s no lo habría visto nadie.
+            duration: 0,
           };
         case "disk_low":
           return {

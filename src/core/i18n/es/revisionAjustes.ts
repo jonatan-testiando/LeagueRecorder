@@ -83,6 +83,12 @@ const revisionAjustes: Record<string, string> = {
   "rank · score": "puesto · nota",
   "Open the game to compute it": "Abre la partida para calcularlo",
   "total": "total",
+  "This will delete videos": "Esto borrará vídeos",
+  "With these limits 1 video ({size} GB) is deleted within the hour, and it can't be recovered. Stats, notes and clips stay.":
+    "Con estos límites se borrará 1 vídeo ({size} GB) en menos de una hora, y no se puede recuperar. Las estadísticas, las notas y los clips se quedan.",
+  "With these limits {n} videos ({size} GB) are deleted within the hour, the oldest first, and they can't be recovered. Stats, notes and clips stay.":
+    "Con estos límites se borrarán {n} vídeos ({size} GB) en menos de una hora, empezando por los más antiguos, y no se pueden recuperar. Las estadísticas, las notas y los clips se quedan.",
+  "Save and delete": "Guardar y borrar",
   "kills": "asesinatos",
   "structures": "estructuras",
   "Your impact": "Tu impacto",

@@ -33,6 +33,17 @@ pub async fn get_disk_usage() -> DiskSpaceInfo {
     }
 }
 
+/// Cuántos vídeos borraría el borrado automático con estos límites. Solo mira:
+/// Ajustes lo pregunta antes de guardar una cuota o una antigüedad más bajas.
+#[tauri::command]
+pub async fn preview_storage_limits(
+    max_storage_gb: u64,
+    auto_prune_days: u32,
+) -> crate::storage::BorradoPrevisto {
+    let _medida = crate::medida::Tramo::nuevo("cmd/preview_storage_limits");
+    crate::storage::borrado_previsto(max_storage_gb, auto_prune_days)
+}
+
 /// Atajos globales configurables. Fichero propio, ver `storage::HotkeyConfig`.
 #[tauri::command]
 pub fn get_hotkeys() -> crate::storage::HotkeyConfig {

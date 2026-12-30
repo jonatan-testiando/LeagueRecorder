@@ -39,14 +39,14 @@ const baremosCopia: Record<string, string> = {
   "assists": "asistencias",
 
   // ---- galerías: borrado y progreso real de subida
-  "Delete clip": "Borrar recorte",
+  "Delete clip": "Borrar clip",
   "This clip is deleted for good. The game it came from is not touched.":
-    "Este recorte se borra para siempre. La partida de la que salió no se toca.",
-  "Couldn't delete the clip": "No se ha podido borrar el recorte",
+    "Este clip se borra para siempre. La partida de la que salió no se toca.",
+  "Couldn't delete the clip": "No se ha podido borrar el clip",
   "{pct}% · {sent} of {total} MB": "{pct}% · {sent} de {total} MB",
   "Delete flagged error": "Borrar error marcado",
   "This clip and the notes on it are deleted for good.":
-    "El recorte y las notas que tiene dentro se borran para siempre.",
+    "El clip y las notas que tiene dentro se borran para siempre.",
 
   // ---- copia de seguridad (Ajustes)
   "Backup": "Copia de seguridad",
@@ -67,8 +67,9 @@ const baremosCopia: Record<string, string> = {
     "Aquí no se pisa nada: solo se rellena lo que falte. Las partidas cuyo vídeo ya no está se recrean sin él.",
   // Se dice "completadas: 1" y no "1 completadas" a propósito: con una sola
   // partida, la plantilla en plural chirría en los dos idiomas.
-  "Backup restored. Games completed: {n} · recreated without video: {m} · skipped: {s}":
-    "Copia restaurada. Partidas completadas: {n} · recreadas sin vídeo: {m} · descartadas: {s}",
+  "Games completed: {n} · recreated without video: {m} · skipped: {s}":
+    "Partidas completadas: {n} · recreadas sin vídeo: {m} · descartadas: {s}",
+  "Backup restored": "Copia restaurada",
   "Couldn't import the backup: {msg}": "No se ha podido importar la copia: {msg}",
   "Mirror folder": "Carpeta espejo",
   "Point this at a OneDrive or Google Drive folder and every note and stat is synced automatically.":

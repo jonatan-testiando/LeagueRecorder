@@ -7,8 +7,10 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { AlertOctagon, AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
 import { useT } from "../../core/LanguageProvider";
+import { usePantallaCompleta } from "../../core/pantallaCompleta";
 
 /**
  * Avisos que no interrumpen.
@@ -26,6 +28,8 @@ import { useT } from "../../core/LanguageProvider";
  *    lleno"): esos se quedan hasta que los cierras. Un fallo que se borra solo
  *    antes de que levantes la vista es un fallo que no se ha contado. Los que
  *    se van solos llevan abajo una línea que se vacía: se ve cuánto les queda.
+ *    Con el ratón o el foco encima la cuenta se para: un aviso con «Deshacer»
+ *    no puede irse mientras vas a pulsarlo.
  *  - Entran opacándose y subiendo 8 px (--rise-toast) en 200 ms y salen solo
  *    con fundido, en 150. Sin rebote: un aviso que salta llama más atención
  *    que su motivo. La pila se coloca con transform: cada aviso se desplaza
@@ -130,7 +134,11 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [toasts, setToasts] = useState<Toast[]>([]);
   // Los temporizadores viven en una ref y no en el estado: si se guardaran en el
   // estado, cada aviso nuevo repintaría y reiniciaría la cuenta de los demás.
-  const timers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  // `left` es lo que queda por contar desde `since`; sin `timer`, está parada.
+  const timers = useRef<Map<string, { timer?: ReturnType<typeof setTimeout>; since: number; left: number }>>(new Map());
+  // Avisos con el ratón o el foco encima: su cuenta no corre.
+  const held = useRef<Map<string, Set<"hover" | "focus">>>(new Map());
+  const pantalla = usePantallaCompleta();
   // Los ids vivos, para que `update` sepa sin esperar al render si el aviso
   // sigue ahí o hay que sacarlo de nuevo.
   const live = useRef<Set<string>>(new Set());
@@ -165,11 +173,9 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const dismiss = useCallback((id: string) => {
-    const timer = timers.current.get(id);
-    if (timer) {
-      clearTimeout(timer);
-      timers.current.delete(id);
-    }
+    clearTimeout(timers.current.get(id)?.timer);
+    timers.current.delete(id);
+    held.current.delete(id);
     live.current.delete(id);
     setToasts((prev) => prev.map((x) => (x.id === id ? { ...x, leaving: true } : x)));
     setTimeout(() => {
@@ -180,12 +186,35 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const arm = useCallback(
     (id: string, ms: number) => {
-      const old = timers.current.get(id);
-      if (old) clearTimeout(old);
+      clearTimeout(timers.current.get(id)?.timer);
       timers.current.delete(id);
-      if (ms > 0) timers.current.set(id, setTimeout(() => dismiss(id), ms));
+      if (ms <= 0) return;
+      const timer = held.current.get(id)?.size ? undefined : setTimeout(() => dismiss(id), ms);
+      timers.current.set(id, { timer, since: Date.now(), left: ms });
     },
     [dismiss]
+  );
+
+  const hold = useCallback(
+    (id: string, why: "hover" | "focus", on: boolean) => {
+      if (!live.current.has(id)) return;
+      const whys = held.current.get(id) ?? new Set();
+      const before = whys.size > 0;
+      if (on) whys.add(why);
+      else whys.delete(why);
+      held.current.set(id, whys);
+      const entry = timers.current.get(id);
+      if (!entry || before === whys.size > 0) return;
+      if (on) {
+        clearTimeout(entry.timer);
+        timers.current.set(id, { since: 0, left: Math.max(0, entry.left - (Date.now() - entry.since)) });
+      } else {
+        // Al menos un segundo: que no desaparezca justo al apartar el ratón. La
+        // línea se vacía antes, pero eso es quedarse corto, no pasarse.
+        arm(id, Math.max(1000, entry.left));
+      }
+    },
+    [arm]
   );
 
   const toast = useCallback(
@@ -225,7 +254,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     const map = timers.current;
     return () => {
-      map.forEach((timer) => clearTimeout(timer));
+      map.forEach((x) => clearTimeout(x.timer));
       map.clear();
       ro?.disconnect();
     };
@@ -233,10 +262,12 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const value = useMemo(() => ({ toast, update, dismiss }), [toast, update, dismiss]);
 
+  const enPantalla = (nodo: React.ReactElement) => (pantalla ? createPortal(nodo, pantalla) : nodo);
+
   return (
     <ToastContext.Provider value={value}>
       {children}
-      {toasts.length > 0 && (
+      {toasts.length > 0 && enPantalla(
         <div className="toasts" role="region" aria-label={t("Notifications")}>
           {toasts.map((x, i) => {
             const tone = x.tone ?? "info";
@@ -257,6 +288,10 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   ref={measure}
                   data-toast-id={x.id}
                   className="toast"
+                  onPointerEnter={() => hold(x.id, "hover", true)}
+                  onPointerLeave={() => hold(x.id, "hover", false)}
+                  onFocus={() => hold(x.id, "focus", true)}
+                  onBlur={() => hold(x.id, "focus", false)}
                   role={tone === "danger" ? "alert" : "status"}
                   aria-live={tone === "danger" ? "assertive" : "polite"}
                 >

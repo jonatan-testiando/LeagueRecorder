@@ -13,7 +13,7 @@ const erroresClips: Record<string, string> = {
   // ---------------------------------------------------------------- clips
   "No clips yet": "Aún no hay clips",
   "Use the clipping tool in the player to create clips of your best moments.":
-    "Usa la herramienta de recorte del reproductor para crear clips de tus mejores momentos.",
+    "Usa «Crear clip» en el reproductor para guardar de tus mejores momentos.",
 
   // ---------------------------------------------------------------- ajustes
   "Control Panel": "Panel de control",

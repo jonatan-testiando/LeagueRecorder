@@ -7,7 +7,7 @@ const hoy: Record<string, string> = {
   "Train camera control": "Entrenar control de cámara",
   "Your blind spot": "Tu punto ciego",
   "{lane} is the lane you leave unwatched the longest, in {n} of your last {total} games.":
-    "{lane} es el carril que más rato dejas sin mirar, en {n} de tus últimas {total} partidas.",
+    "{lane} es el que más rato dejas sin mirar, en {n} de tus últimas {total} partidas.",
   "On average {avg} without a single look; your worst was {worst}.":
     "De media {avg} sin mirarlo ni una vez; tu peor caso fueron {worst}.",
   "It is your worst window: {n} of your {total} deaths land there ({pct}%).":

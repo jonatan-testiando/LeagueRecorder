@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MatchMetadata } from "../../../types";
 import { useAppStore } from "../../../store/useAppStore";
+import { useVelocidad, useVolumen } from "../../../core/prefsReproductor";
 
 export type LoadState = "loading" | "ready" | "error";
 
@@ -44,9 +45,8 @@ export function useVideoPlayback(match: MatchMetadata) {
 
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [loadState, setLoadState] = useState<LoadState>("loading");
-  const [volume, setVolume] = useState<number>(0.5);
-  const [muted, setMuted] = useState<boolean>(false);
-  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const { volume, setVolume, muted, setMuted } = useVolumen();
+  const [playbackRate, setPlaybackRate] = useVelocidad();
   const [activeEventTime, setActiveEventTime] = useState<number | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
@@ -76,6 +76,9 @@ export function useVideoPlayback(match: MatchMetadata) {
 
   useEffect(() => {
     if (videoRef.current) {
+      // La de por defecto también: `load()` vuelve a ella, y al pasar de una
+      // partida a otra el vídeo iba a 1× con el menú diciendo otra cosa.
+      videoRef.current.defaultPlaybackRate = playbackRate;
       videoRef.current.playbackRate = playbackRate;
     }
   }, [playbackRate]);
@@ -88,11 +91,11 @@ export function useVideoPlayback(match: MatchMetadata) {
     else v.pause();
   }, [loadState]);
 
-  const toggleMute = useCallback(() => setMuted((m) => !m), []);
+  const toggleMute = useCallback(() => setMuted((m) => !m), [setMuted]);
   const handleVolumeChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     setVolume(parseFloat(e.target.value));
     setMuted(false);
-  }, []);
+  }, [setVolume, setMuted]);
 
   // Un salto grande anima el cursor; avanzar reproduciendo, no. La regla del
   // sistema: si el movimiento lo causa el sistema, curva; si lo causa la mano

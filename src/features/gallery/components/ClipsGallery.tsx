@@ -156,7 +156,7 @@ export const ClipsGallery: React.FC = () => {
   // null = todavía no ha llegado ninguno.
   const [uploadProg, setUploadProg] = useState<UploadProgress | null>(null);
   const [links, setLinks] = useState<Record<string, StoredLink>>(() => loadStoredLinks());
-  const { showSuccess, showError, showConfirm } = useDialog();
+  const { showError, showConfirm } = useDialog();
   const { toast } = useToast();
   const [expiry, setExpiry] = useState<Record<string, string>>({});
   const [copied, setCopied] = useState<string | null>(null);
@@ -347,8 +347,14 @@ export const ClipsGallery: React.FC = () => {
     try {
       const url = await invoke<string>("upload_clip", { path: clip.path, expiry: exp });
       setLinks(prev => ({ ...prev, [clip.path]: { url, expiry: exp, uploadedAt: Date.now() } }));
-      showSuccess(t("Clip uploaded. The link is on your clipboard."));
-      await copyLink(url);
+      // Copiar puede fallar por su cuenta (la ventana sin foco): el clip está
+      // subido igual, así que ni se da por fallido ni se dice que está copiado.
+      const copiado = await copyLink(url).then(() => true, () => false);
+      toast({
+        tone: "success",
+        title: t("Clip uploaded"),
+        body: copiado ? t("The link is on your clipboard.") : t("The link is next to the clip."),
+      });
     } catch (e) {
       console.error(e);
       showError(t("Couldn't upload the clip: {msg}", { msg: String(e) }));
@@ -740,6 +746,16 @@ export const ClipsGallery: React.FC = () => {
                         <span>{t("{s}s elapsed", { s: uploadElapsed })}</span>
                       </div>
                     )
+                  )}
+                  {/* A dónde va y quién lo ve, antes de pulsar: es un servicio
+                      de fuera, y el enlace permanente no se puede retirar. Solo
+                      en la fila elegida: repetido en todas era ruido. */}
+                  {!stored && !tooBig && !isUploading && (isSelected || isPermanent) && (
+                    <p className="cg-note">
+                      {isPermanent
+                        ? t("Goes to catbox.moe. Anyone with the link can watch it, and it can't be deleted from here.")
+                        : t("Goes to litterbox.catbox.moe. Anyone with the link can watch it until it expires.")}
+                    </p>
                   )}
                   {!stored && tooBig && (
                     <p className="cg-warn">

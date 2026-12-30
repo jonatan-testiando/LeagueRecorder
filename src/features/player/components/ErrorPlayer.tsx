@@ -6,6 +6,7 @@ import {
   SkipBack, SkipForward, Clock3
 } from "lucide-react";
 import { useDialog } from "../../../components/ui/DialogProvider";
+import { useToast } from "../../../components/ui/Toaster";
 import { motion, AnimatePresence } from "framer-motion";
 import { mix } from "../../../core/color";
 import { useT } from "../../../core/LanguageProvider";
@@ -13,6 +14,8 @@ import { useT } from "../../../core/LanguageProvider";
 import { clock } from "../../../core/time";
 
 import { streamUrl } from "../../../core/media";
+import { useVolumen } from "../../../core/prefsReproductor";
+import { soltarFocoAlSoltar, teclaDelControl } from "../../../core/teclas";
 import { Segmented } from "../../../components/ui/Segmented";
 import { Select } from "../../../components/ui/Select";
 import { CrumbBack, ScreenTitle } from "../../../components/ScreenTitle";
@@ -54,8 +57,7 @@ export const ErrorPlayer: React.FC<ErrorPlayerProps> = ({ clip, onUpdate, onClos
   // existían, así que un clip con el audio alto solo se podía silenciar entero
   // y una mecánica no se podía ver a cámara lenta, que es justo para lo que se
   // guarda un error.
-  const [volume, setVolume] = useState<number>(0.5);
-  const [muted, setMuted] = useState<boolean>(false);
+  const { volume, setVolume, muted, setMuted } = useVolumen();
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
@@ -74,7 +76,8 @@ export const ErrorPlayer: React.FC<ErrorPlayerProps> = ({ clip, onUpdate, onClos
    */
   const [noteTime, setNoteTime] = useState<number>(0);
 
-  const { showError, showSuccess, showConfirm } = useDialog();
+  const { showError, showConfirm } = useDialog();
+  const { toast } = useToast();
   const t = useT();
 
   useEffect(() => {
@@ -176,10 +179,10 @@ export const ErrorPlayer: React.FC<ErrorPlayerProps> = ({ clip, onUpdate, onClos
         // cambiaba de id cada vez que se reanclaba, y quien la tuviera
         // referenciada (la cola de revisión) se quedaba apuntando a nada.
         await editErrorEvent(clip.path, editEventId, noteText, noteCategory, noteTime);
-        showSuccess(t("Note updated"));
+        toast({ tone: "success", title: t("Note updated") });
       } else {
         await addErrorEvent(clip.path, noteTime, noteText, noteCategory);
-        showSuccess(t("Note saved"));
+        toast({ tone: "success", title: t("Note saved") });
       }
       setIsAddingMode(false);
       setEditEventId(null);
@@ -201,7 +204,7 @@ export const ErrorPlayer: React.FC<ErrorPlayerProps> = ({ clip, onUpdate, onClos
     if (!ok) return;
     try {
       await deleteErrorEvent(clip.path, id);
-      showSuccess(t("Note deleted"));
+      toast({ tone: "success", title: t("Note deleted") });
       onUpdate();
     } catch (e) {
       showError(t("Couldn't delete the note: {msg}", { msg: String(e) }));
@@ -226,10 +229,9 @@ export const ErrorPlayer: React.FC<ErrorPlayerProps> = ({ clip, onUpdate, onClos
    */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null;
-      const escribiendo =
-        !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
-      if (escribiendo) return;
+      if (e.defaultPrevented || teclaDelControl(e.key, e.target)) return;
+      // Un diálogo encima se queda sus teclas, como en los otros reproductores.
+      if (document.querySelector("[role=dialog][aria-modal=true]")) return;
       const v = videoRef.current;
       if (!v) return;
       switch (e.key) {
@@ -379,6 +381,7 @@ export const ErrorPlayer: React.FC<ErrorPlayerProps> = ({ clip, onUpdate, onClos
                   setVolume(v);
                   if (v > 0 && muted) setMuted(false);
                 }}
+                onPointerDown={soltarFocoAlSoltar}
                 aria-label={t("Volume")}
                 style={styles.volumeSlider}
               />

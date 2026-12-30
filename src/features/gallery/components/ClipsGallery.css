@@ -341,6 +341,13 @@ div.cg-poster { cursor: default; }
 .cg-progress__fill--pulse {
   animation: pulse 1.4s ease-in-out infinite;
 }
+.cg-note {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--faint);
+  text-align: right;
+}
 .cg-warn {
   margin: 0;
   font-size: var(--fs-13);

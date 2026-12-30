@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useState, ReactNode, useCallback, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
 import { useT } from "../../core/LanguageProvider";
+import { usePantallaCompleta } from "../../core/pantallaCompleta";
 
 /**
  * El diálogo de la app. Sustituye a `alert`/`confirm`/`prompt` del navegador,
@@ -13,8 +15,10 @@ import { useT } from "../../core/LanguageProvider";
  *    dijera lo mismo que ya decía el icono, y de paso gastaba el rojo —que en
  *    esta app significa "grabando" y "destruye algo"— en un simple "vale".
  *    Ahora el rojo solo aparece con `destructive: true`.
- *  - Teclado: Escape cancela, Enter confirma. Un modal que solo se cierra con
- *    el ratón es lo que delata que no es del sistema.
+ *  - Teclado: Escape cancela e Intro pulsa el botón que tiene el foco. Lo que
+ *    destruye algo se abre con el foco en Cancelar, así que un Intro de más no
+ *    borra nada. El tabulador no sale del diálogo y, al cerrarlo, el foco
+ *    vuelve a donde estaba.
  */
 
 type DialogType = "confirm" | "alert" | "success" | "error";
@@ -49,27 +53,35 @@ export const useDialog = () => {
 export const DialogProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [options, setOptions] = useState<DialogOptions>({ message: "" });
-  const [resolvePromise, setResolvePromise] = useState<((value: boolean) => void) | null>(null);
+  // Quien espera la respuesta. En una ref para poder contestarle si se abre otro
+  // diálogo encima: antes su promesa se quedaba esperando para siempre.
+  const pendiente = useRef<((value: boolean) => void) | null>(null);
   // El provider vive dentro de LanguageProvider (main.tsx), así que aquí sí hay
   // traducción disponible: los títulos y botones por defecto son suyos.
   const t = useT();
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
+  const pantalla = usePantallaCompleta();
+
+  const abrir = useCallback((opts: DialogOptions, resolve: (value: boolean) => void) => {
+    pendiente.current?.(false);
+    pendiente.current = resolve;
+    setOptions(opts);
+    setIsOpen(true);
+  }, []);
 
   const showConfirm = useCallback((opts: DialogOptions | string): Promise<boolean> => {
     return new Promise((resolve) => {
-      setOptions(typeof opts === "string" ? { message: opts, type: "confirm" } : { ...opts, type: opts.type || "confirm" });
-      setResolvePromise(() => resolve);
-      setIsOpen(true);
+      abrir(typeof opts === "string" ? { message: opts, type: "confirm" } : { ...opts, type: opts.type || "confirm" }, resolve);
     });
-  }, []);
+  }, [abrir]);
 
   const showAlert = useCallback((opts: DialogOptions | string): Promise<void> => {
     return new Promise((resolve) => {
-      setOptions(typeof opts === "string" ? { message: opts, type: "alert" } : { ...opts, type: opts.type || "alert" });
-      setResolvePromise(() => () => resolve());
-      setIsOpen(true);
+      abrir(typeof opts === "string" ? { message: opts, type: "alert" } : { ...opts, type: opts.type || "alert" }, () => resolve());
     });
-  }, []);
+  }, [abrir]);
 
   const showSuccess = useCallback((message: string): Promise<void> => {
     return showAlert({ message, type: "success" });
@@ -79,30 +91,58 @@ export const DialogProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     return showAlert({ message, type: "error" });
   }, [showAlert]);
 
-  const handleConfirm = useCallback(() => {
-    if (resolvePromise) resolvePromise(true);
+  const cerrar = useCallback((value: boolean) => {
+    const resolve = pendiente.current;
+    pendiente.current = null;
     setIsOpen(false);
-  }, [resolvePromise]);
+    resolve?.(value);
+  }, []);
+  const handleConfirm = useCallback(() => cerrar(true), [cerrar]);
+  const handleCancel = useCallback(() => cerrar(false), [cerrar]);
 
-  const handleCancel = useCallback(() => {
-    if (resolvePromise) resolvePromise(false);
-    setIsOpen(false);
-  }, [resolvePromise]);
-
-  // Escape cancela, Enter confirma. Va en `keydown` de la ventana y no del
-  // modal porque el foco puede estar en el botón, en el velo o en nada.
+  // El teclado va en `keydown` de la ventana y no del modal porque el foco
+  // puede estar en un botón, en el velo o en nada.
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); handleCancel(); }
-      else if (e.key === "Enter") { e.preventDefault(); handleConfirm(); }
+      const modal = modalRef.current;
+      const foco = document.activeElement;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        handleCancel();
+      } else if (e.key === "Enter") {
+        // Sobre un botón del diálogo, Intro lo pulsa él solo: capturarlo aquí
+        // hacía que Intro sobre «Cancelar» confirmara el borrado. Mantenido
+        // pulsado no cuenta: suele ser el mismo Intro que abrió el diálogo.
+        if (!e.repeat && foco instanceof HTMLButtonElement && modal?.contains(foco)) return;
+        e.preventDefault();
+        if (!e.repeat && !options.destructive) handleConfirm();
+      } else if (e.key === "Tab" && modal) {
+        const botones = Array.from(modal.querySelectorAll("button"));
+        const i = botones.indexOf(foco as HTMLButtonElement);
+        e.preventDefault();
+        botones[(i + (e.shiftKey ? -1 : 1) + botones.length) % botones.length]?.focus();
+      }
     };
     window.addEventListener("keydown", onKey);
-    // El foco al botón principal: así el Enter también funciona para quien
-    // llega con el teclado, y el lector de pantalla anuncia la salida.
-    confirmRef.current?.focus();
     return () => window.removeEventListener("keydown", onKey);
-  }, [isOpen, handleCancel, handleConfirm]);
+  }, [isOpen, options, handleCancel, handleConfirm]);
+
+  // De dónde venía el foco, para devolvérselo al cerrar.
+  useEffect(() => {
+    if (!isOpen) return;
+    const antes = document.activeElement as HTMLElement | null;
+    return () => {
+      if (antes?.isConnected) antes.focus({ preventScroll: true });
+    };
+  }, [isOpen]);
+
+  // El foco, a la salida segura: el botón principal, o Cancelar si se destruye
+  // algo. También cuando un diálogo sustituye a otro o cambia de nodo.
+  useEffect(() => {
+    if (!isOpen) return;
+    (options.destructive && cancelRef.current ? cancelRef : confirmRef).current?.focus();
+  }, [isOpen, options, pantalla]);
 
   const getTypeIcon = () => {
     switch (options.type) {
@@ -135,12 +175,15 @@ export const DialogProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   const soft = options.destructive ? "var(--loss-soft)" : "var(--cool-soft)";
   const ink = options.destructive ? "var(--loss-ink)" : "var(--cool-ink)";
 
+  const enPantalla = (nodo: React.ReactElement) => (pantalla ? createPortal(nodo, pantalla) : nodo);
+
   return (
     <DialogContext.Provider value={{ showConfirm, showAlert, showSuccess, showError }}>
       {children}
-      {isOpen && (
-        <div style={styles.overlay} onClick={options.type !== "confirm" ? handleConfirm : undefined}>
+      {isOpen && enPantalla(
+        <div style={pantalla ? { ...styles.overlay, ...styles.sobreVideo } : styles.overlay} onClick={options.type !== "confirm" ? handleConfirm : undefined}>
           <div
+            ref={modalRef}
             style={styles.modal}
             onClick={(e) => e.stopPropagation()}
             role="dialog"
@@ -153,6 +196,7 @@ export const DialogProvider: React.FC<{ children: ReactNode }> = ({ children }) 
                 <h3 style={styles.title}>{getTitle()}</h3>
               </div>
               <button
+                type="button"
                 onClick={handleCancel}
                 style={styles.closeBtn}
                 title={t("Close")}
@@ -168,11 +212,12 @@ export const DialogProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
             <div style={styles.footer}>
               {options.type === "confirm" && (
-                <button onClick={handleCancel} style={styles.cancelBtn}>
+                <button type="button" ref={cancelRef} onClick={handleCancel} style={styles.cancelBtn}>
                   {options.cancelText || t("Cancel")}
                 </button>
               )}
               <button
+                type="button"
                 ref={confirmRef}
                 onClick={handleConfirm}
                 style={{
@@ -204,6 +249,9 @@ const styles: Record<string, React.CSSProperties> = {
     justifyContent: "center",
     zIndex: 9999,
   },
+  // Sobre el vídeo a pantalla completa, oscuro en los dos temas: el velo claro
+  // era un fogonazo.
+  sobreVideo: { background: "rgb(14 14 17 / 0.72)" },
   modal: {
     background: "var(--surface-1)",
     borderRadius: "var(--radius-lg)",

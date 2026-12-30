@@ -76,6 +76,14 @@ export const getDiskUsage = async (): Promise<DiskSpaceInfo> => {
   return await invoke<DiskSpaceInfo>("get_disk_usage");
 };
 
+/** Lo que borraría el borrado automático con unos límites, sin borrarlo. */
+export const previewStorageLimits = async (
+  maxStorageGb: number,
+  autoPruneDays: number
+): Promise<{ videos: number; bytes: number }> => {
+  return await invoke("preview_storage_limits", { maxStorageGb, autoPruneDays });
+};
+
 /** Atajos globales. Se guardan en su propio fichero (`hotkeys.json`). */
 export interface HotkeyConfig {
   /** Tecla que guarda los últimos 30 s del replay buffer. Por defecto "F8". */

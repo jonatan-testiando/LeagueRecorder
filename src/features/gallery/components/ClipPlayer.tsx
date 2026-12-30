@@ -10,6 +10,8 @@ import { ChampionAvatar } from "../../../components/ChampionAvatar";
 import { CrumbBack, ScreenTitle } from "../../../components/ScreenTitle";
 import { useT } from "../../../core/LanguageProvider";
 import { streamUrl } from "../../../core/media";
+import { useVolumen } from "../../../core/prefsReproductor";
+import { soltarFocoAlSoltar, teclaDelControl } from "../../../core/teclas";
 import { clock, matchAge } from "../../../core/time";
 
 /** Velocidades del transporte: las mismas que el reproductor de errores. */
@@ -45,8 +47,7 @@ export const ClipPlayer: React.FC<ClipPlayerProps> = ({ clip, match, onBack, onO
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [volume, setVolume] = useState(0.5);
-  const [muted, setMuted] = useState(false);
+  const { volume, setVolume, muted, setMuted } = useVolumen();
   const [rate, setRate] = useState(1);
   const [fullscreen, setFullscreen] = useState(false);
   const [missing, setMissing] = useState(false);
@@ -155,7 +156,7 @@ export const ClipPlayer: React.FC<ClipPlayerProps> = ({ clip, match, onBack, onO
       if (!root || root.clientWidth === 0) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      if (teclaDelControl(e.key, el)) return;
       // Un diálogo o la paleta abiertos encima se quedan sus teclas.
       if (document.querySelector("[role=dialog][aria-modal=true]")) return;
       // El espacio sobre un botón con foco es pulsar ese botón (Volver, una
@@ -342,6 +343,7 @@ export const ClipPlayer: React.FC<ClipPlayerProps> = ({ clip, match, onBack, onO
                 setVolume(v);
                 if (v > 0 && muted) setMuted(false);
               }}
+              onPointerDown={soltarFocoAlSoltar}
               aria-label={t("Volume")}
             />
           </div>

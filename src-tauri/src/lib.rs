@@ -87,7 +87,7 @@ use commands::{
     cancel_missing_minimaps,
     spawn_background_monitor, start_manual_recording, stop_manual_recording, toggle_clip_favorite,
     update_error_note,
-    upload_clip, get_disk_usage, delete_clip, delete_error_clip, ActiveMatchState,
+    upload_clip, get_disk_usage, preview_storage_limits, delete_clip, delete_error_clip, ActiveMatchState,
 };
 use recorder::RecorderState;
 use std::sync::Arc;
@@ -527,6 +527,7 @@ pub fn run() {
             escala::get_ui_scale,
             ajustes_juego::get_minimap_detection,
             get_disk_usage,
+            preview_storage_limits,
             lcu::get_lcu_status,
             champ_select::get_champ_select,
             champ_select::champ_select_bring_forward,

@@ -37,7 +37,7 @@ const biblioteca: Record<string, string> = {
   "No games match this filter": "Ninguna partida coincide con el filtro",
   "Try a different search term, or switch back to All.":
     "Prueba con otra búsqueda, o vuelve a Todas.",
-  "Delete game": "Eliminar partida",
+  "Delete game": "Borrar partida",
   "Death": "Muerte",
   "Kill": "Kill",
   "Objective": "Objetivo",
@@ -52,14 +52,14 @@ const biblioteca: Record<string, string> = {
 
   // selección por lotes
   "Select": "Seleccionar",
-  "Select several games to delete them at once": "Selecciona varias partidas para eliminarlas de una vez",
+  "Select several games to delete them at once": "Selecciona varias partidas para borrarlas de una vez",
   "{n} games selected": "{n} partidas seleccionadas",
   "{n} game selected": "{n} partida seleccionada",
-  "Delete selected": "Eliminar seleccionadas",
-  "Delete video": "Eliminar vídeo",
-  "Delete {n} videos": "Eliminar {n} vídeos",
-  "Delete {n} games": "Eliminar {n} partidas",
-  "Delete the {champion} video": "Eliminar el vídeo de {champion}",
+  "Delete selected": "Borrar seleccionadas",
+  "Delete video": "Borrar vídeo",
+  "Delete {n} videos": "Borrar {n} vídeos",
+  "Delete {n} games": "Borrar {n} partidas",
+  "Delete the {champion} video": "Borrar el vídeo de {champion}",
   "The video is deleted for good. Stats, notes and clips stay, and the coach keeps counting the game. Analysis that still has to read the video won't be possible.":
     "El vídeo se borra para siempre. Las cifras, las notas y los clips se quedan, y el coach sigue contando la partida. Los análisis que aún tengan que leer el vídeo ya no se podrán hacer.",
   "These games no longer have a video. This permanently deletes their stats and notes, and the coach stops counting them. Clips are kept.":
@@ -67,8 +67,8 @@ const biblioteca: Record<string, string> = {
   "The video was deleted": "El vídeo se borró",
   "Its events, stats and impact are all still here.": "Sus eventos, cifras e impacto siguen aquí.",
   "Could not delete {n} of the selected games.": "No se pudieron borrar {n} de las partidas seleccionadas.",
-  "Delete": "Eliminar",
-  "Delete reviewed games older than 30 days": "Eliminar revisadas con más de 30 días",
+  "Delete": "Borrar",
+  "Delete reviewed games older than 30 days": "Borrar revisadas con más de 30 días",
 
   // colas de Riot
   "Ranked Solo/Duo": "Clasif. Solo/Dúo",

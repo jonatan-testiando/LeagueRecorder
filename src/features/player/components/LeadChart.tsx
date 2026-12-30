@@ -13,6 +13,7 @@ import { ChampFace, IconAtakhan, IconBaron, IconDragon, IconGrubs, IconHerald, I
 import { formatGold, formatNumber, formatSigned } from "./pressureFormat";
 import { Segmented } from "../../../components/ui/Segmented";
 import { useMatchPlays } from "../useMatchData";
+import { leadSummary } from "../leadSummary";
 import "./LeadChart.css";
 import { withPercent } from "../../../core/benchmarkFormat";
 
@@ -335,6 +336,40 @@ export const LeadChart: React.FC<LeadChartProps> = ({ matchId, videoTime, videoO
       : modoEf === "teams" ? t("Your team minus the enemy team.")
       : t("Each player's running total. Click a face to hide or show its line.");
 
+  // Qué pasó, con palabras: la frase que cuenta la curva a quien no la recorre
+  // con el ratón, y la que lee un lector de pantalla en lugar del dibujo.
+  const enMinuto = (p: { value: number; minute: number }) =>
+    t("{v} at {time}", { v: corto(p.value, true), time: clock(p.minute * 60) });
+  const resumen = ((): string => {
+    if (!diff) {
+      const ultimo = (p: MinuteSeriesPlayer) => serieDe(p, serie).slice(-1)[0] ?? 0;
+      const fin = [...data.players].sort((a, b) => ultimo(b) - ultimo(a));
+      if (!fin[0]?.champion) return "";
+      const cifra = (p: MinuteSeriesPlayer) => corto(ultimo(p), false);
+      const primero = t("At the end, {champ} leads with {v}.", { champ: champLabel(fin[0].champion), v: cifra(fin[0]) });
+      const puesto = me ? fin.indexOf(me) : -1;
+      return puesto > 0 ? `${primero} ${t("You're number {n} of {m}, with {v}.", { n: puesto + 1, m: fin.length, v: cifra(me!) })}` : primero;
+    }
+    const s = leadSummary(minutes, diff.map((r) => r.d), floor / 3);
+    if (!s) return "";
+    const final = corto(s.final, true);
+    const extremos = { best: enMinuto(s.best), worst: enMinuto(s.worst), final };
+    // El daño recibido no va por delante ni por detrás de nadie.
+    if (!judged) return t("Highest, {best}; lowest, {worst}. At the end, {final}.", extremos);
+    const pico = Math.max(s.best.value, -s.worst.value);
+    if (pico <= floor / 3) return t("Even all game.");
+    if (s.end === "even") return t("Best, {best}; worst, {worst}. Even at the end ({final}).", extremos);
+    if (s.since === null) {
+      return s.end === "ahead"
+        ? t("Ahead all game: best, {best}; {final} at the end.", extremos)
+        : t("Behind all game: worst, {worst}; {final} at the end.", extremos);
+    }
+    const vars = { ...extremos, since: clock(s.since * 60) };
+    return s.end === "ahead"
+      ? t("Best, {best}; worst, {worst}. Ahead for good from {since} ({final} at the end).", vars)
+      : t("Best, {best}; worst, {worst}. Behind for good from {since} ({final} at the end).", vars);
+  })();
+
   const valueTone = (v: number) => (!judged || v === 0 ? "var(--text)" : v > 0 ? "var(--win)" : "var(--loss)");
   const etiquetaB = modoEf === "rival" ? rivalName : modoEf === "enemyAvg" ? t("enemy avg.") : t("them");
   const etiquetaA = modoEf === "teams" ? t("your team") : t("you");
@@ -392,6 +427,7 @@ export const LeadChart: React.FC<LeadChartProps> = ({ matchId, videoTime, videoO
           }))}
         />
       </div>
+      {resumen && <p className="lc-summary">{resumen}</p>}
       <p className="lc-caption">
         {caption}
         {!judged && modoEf !== "all" && <> {t("No color: taking more damage isn't good or bad by itself.")}</>}
@@ -426,7 +462,7 @@ export const LeadChart: React.FC<LeadChartProps> = ({ matchId, videoTime, videoO
             preserveAspectRatio="none"
             className="lc-svg"
             role="img"
-            aria-label={caption}
+            aria-label={`${caption} ${resumen}`}
             onClick={(e) => onSeekGame(minAt(e) * 60)}
           >
             <defs>

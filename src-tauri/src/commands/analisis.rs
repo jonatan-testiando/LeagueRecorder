@@ -11,7 +11,7 @@ pub async fn get_match_attribution(
 
 /// Procesa el vídeo de una partida para sacar posiciones densas del minimapa.
 ///
-/// Devuelve enseguida: el trabajo (unos 2 min) va en un hilo aparte y avisa por
+/// Devuelve enseguida: el trabajo (unos 3 min) va en un hilo aparte y avisa por
 /// el evento `minimap_progress` con `(match_id, porcentaje)`. El −1 significa
 /// que terminó mal.
 ///

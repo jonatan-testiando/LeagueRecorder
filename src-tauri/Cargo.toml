@@ -12,7 +12,9 @@ edition = "2021"
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "tauri_app_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Solo `rlib`: `staticlib` y `cdylib` son para móvil, y enlazarlas en cada cambio
+# costaba 2 s de los 14 que tardaba recompilar.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -94,4 +96,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-
+# Trazas con fichero y línea, sin las tablas de variables del depurador: menos
+# que escribir y que enlazar en cada cambio.
+[profile.dev]
+debug = "line-tables-only"

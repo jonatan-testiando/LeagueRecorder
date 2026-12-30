@@ -1289,6 +1289,21 @@ export const SettingsPanel: React.FC = () => {
         />
       </Row>
 
+      <Row
+        label={t("Analyze games on their own")}
+        desc={t("After each game, reads the map, your health and the waves from the video: a few minutes in the background. It stops if another game starts.")}
+      >
+        <Segmented
+          label={t("Analyze games on their own")}
+          value={config ? (config.analyze_after_game ? "on" : "off") : null}
+          onChange={(on) => handleSaveConfig({ analyze_after_game: on === "on" }).catch(() => {})}
+          options={[
+            { value: "off" as const, label: t("Off") },
+            { value: "on" as const, label: t("On") },
+          ].map((o) => ({ ...o, disabled: config === null }))}
+        />
+      </Row>
+
       <Row label={t("AI dataset generator")} desc={t("Extracts frames at the moment of each click to train the detector. Off unless you are working on the model.")}>
         {/* Apagado/Activado con el mismo segmentado que el resto del
             formulario: la casilla nativa de 16 px era la única pieza del

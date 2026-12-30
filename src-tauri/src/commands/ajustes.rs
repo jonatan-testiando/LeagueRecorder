@@ -97,6 +97,7 @@ pub struct AppConfigPatch {
     pub riot_proxy_url: Option<String>,
     pub onboarding_done: Option<bool>,
     pub backup_mirror_dir: Option<String>,
+    pub analyze_after_game: Option<bool>,
 }
 
 /// Distingue un campo AUSENTE (el `default`, `None`) de uno puesto a `null`
@@ -168,6 +169,9 @@ pub fn set_app_config(app: tauri::AppHandle, patch: AppConfigPatch) -> Result<()
     }
     if let Some(v) = patch.onboarding_done {
         config.onboarding_done = v;
+    }
+    if let Some(v) = patch.analyze_after_game {
+        config.analyze_after_game = v;
     }
     // Espejo de copia. Se acepta cualquier ruta (aún puede no existir: OneDrive
     // crea la carpeta al iniciar sesión) y el error de escritura se registra al

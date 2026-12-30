@@ -3,19 +3,19 @@
     Descarga el ffmpeg que se empaqueta con la app en src-tauri/bin/ffmpeg.exe.
 
 .DESCRIPTION
-    Mismo patrón que setup_runtime.ps1: binario pesado que se obtiene en local o en
-    CI y se ignora en git. Se usa el build "essentials" de gyan.dev (el origen
-    oficial de los builds de ffmpeg para Windows) y se verifica su SHA256 contra el
-    hash publicado antes de instalarlo.
+    Binario pesado que se obtiene en local y se ignora en git. Es la MISMA
+    compilación, con la misma versión y SHA256, que empaqueta
+    .github/workflows/release.yml: si se cambia allí, se cambia aquí.
 
-    Por qué "essentials" y no "full": la app solo necesita demux/mux de MP4, copia
-    de streams y un decoder h264 con encoder mjpeg. El build completo pesa 217 MB
-    para dar códecs que no se usan.
+    Tiene que traer libdav1d, porque las grabaciones son AV1. La «essentials» de
+    gyan.dev que se usaba antes no lo trae, y con ella leer una partida en
+    desarrollo tardaba varias veces más que en la app instalada.
 
     Para qué se usa ffmpeg en la app (todo lo demás lo hace libobs):
       - recortar la grabación a su duración final al parar   (-c copy)
       - exportar clips y clips de error                      (-c copy)
-      - extraer fotogramas JPEG para el generador de dataset (h264 -> mjpeg)
+      - extraer fotogramas JPEG para el generador de dataset
+      - leer los fotogramas que analiza la app (minimapa, HUD, barras, oleadas)
       - leer la resolución de un vídeo desde su cabecera
 
 .EXAMPLE
@@ -24,11 +24,13 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
     [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
+
+$Url    = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-win64-gpl-9.0.zip"
+$Sha256 = "693f3e224bc184b40524a62ca47526cfebaf2504414021b92fe75f677ad868b9"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot  = Split-Path -Parent $ScriptDir
@@ -42,19 +44,18 @@ if ((Test-Path $Dest) -and -not $Force) {
 }
 
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-$Tmp = Join-Path $env:TEMP "ffmpeg-essentials.zip"
+$Tmp = Join-Path $env:TEMP "ffmpeg-app.zip"
 
 Write-Host "[fetch-ffmpeg] Descargando $Url ..."
 Invoke-WebRequest -Uri $Url -OutFile $Tmp
 
-# El hash publicado vive junto al zip. Sin esta comprobación estaríamos metiendo un
-# binario de terceros en el instalador a ciegas.
+# Sin esta comprobación estaríamos metiendo un binario de terceros en el
+# instalador a ciegas.
 Write-Host "[fetch-ffmpeg] Verificando SHA256..."
-$expected = (Invoke-WebRequest -Uri "$Url.sha256").Content.Trim().Split()[0]
 $actual = (Get-FileHash $Tmp -Algorithm SHA256).Hash
-if ($actual -ne $expected) {
+if ($actual -ne $Sha256) {
     Remove-Item $Tmp -Force
-    throw "SHA256 no coincide. Publicado: $expected / Descargado: $actual"
+    throw "SHA256 no coincide. Esperado: $Sha256 / Descargado: $actual"
 }
 Write-Host "[fetch-ffmpeg] SHA256 OK: $actual" -ForegroundColor Green
 

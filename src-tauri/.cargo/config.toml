@@ -1,0 +1,4 @@
+# El enlazador que trae Rust, en vez del de Visual Studio: tras cambiar una
+# función, `cargo build` baja de 12 a 7 s. Sin instalar nada.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"

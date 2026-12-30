@@ -21,6 +21,7 @@
 //! junto a la punta) con los mismos ajustes `VOD_*`. Paridad con el script
 //! entero: `tests::analisis_igual_que_python`.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::collections::VecDeque;
 use std::path::Path;
 
@@ -54,7 +55,12 @@ pub(crate) struct Deteccion {
 }
 
 pub(crate) struct Detector {
-    modelo: Modelo,
+    /// En la gráfica, el lote entero de una vez. `None`: por el procesador.
+    gpu: Option<Modelo>,
+    /// Por el procesador, el mismo modelo en varias sesiones que se reparten
+    /// cada lote. Vacío mientras vaya la gráfica.
+    modelos: Vec<Modelo>,
+    ruta: std::path::PathBuf,
     imgsz: usize,
     conf: f32,
     /// Lienzo (ancho, alto): cuadrado hasta [`Detector::fijar_tamano`].
@@ -218,11 +224,35 @@ fn decodificar(salida: &Tensor, metas: &[Meta], conf: f32) -> Vec<Vec<Deteccion>
         .collect()
 }
 
+/// Cuántas sesiones del modelo y con cuántos hilos cada una, según los hilos
+/// de la máquina. En una de 16 hilos, 8 s de vídeo pasan de 10,3 a 6,1 s frente
+/// a inferir el lote entero en una sola sesión, con el mismo resultado byte a
+/// byte. Más sesiones ya no dan más.
+fn sesiones_e_hilos(nucleos: usize) -> (usize, Option<usize>) {
+    match (nucleos / 4).min(4) {
+        0 | 1 => (1, None),
+        n => (n, Some(4)),
+    }
+}
+
 impl Detector {
     /// Carga el modelo de `ruta` (antes, [`crate::onnx::iniciar`]).
-    pub fn nuevo(ruta: &Path, imgsz: usize, conf: f64) -> Result<Self, String> {
-        let modelo = crate::onnx::cargar(ruta)?;
-        Ok(Detector { modelo, imgsz, conf: conf as f32, tw: imgsz, th: imgsz })
+    /// Con `gpu`, en la gráfica si se puede.
+    pub fn nuevo(ruta: &Path, imgsz: usize, conf: f64, gpu: bool) -> Result<Self, String> {
+        let gpu = gpu
+            .then(|| crate::onnx::cargar_en_gpu(ruta).inspect_err(|e| log::info!("yolo: por el procesador: {e}")).ok())
+            .flatten();
+        let modelos = if gpu.is_some() { Vec::new() } else { Self::sesiones_cpu(ruta)? };
+        Ok(Detector { gpu, modelos, ruta: ruta.to_path_buf(), imgsz, conf: conf as f32, tw: imgsz, th: imgsz })
+    }
+
+    pub fn en_gpu(&self) -> bool {
+        self.gpu.is_some()
+    }
+
+    fn sesiones_cpu(ruta: &Path) -> Result<Vec<Modelo>, String> {
+        let (sesiones, hilos) = sesiones_e_hilos(std::thread::available_parallelism().map_or(1, usize::from));
+        (0..sesiones).map(|_| crate::onnx::cargar_con_hilos(ruta, hilos)).collect()
     }
 
     /// `set_frame_size`: con `rect` (el `VOD_RECT=1` del script) el lienzo
@@ -250,13 +280,53 @@ impl Detector {
         if metas.is_empty() {
             return Ok(Vec::new());
         }
-        let forma = [metas.len(), 3, self.th, self.tw];
-        let salidas = self.modelo.ejecutar(&forma, lote)?;
-        let salida = salidas.first().ok_or("El modelo no devolvió nada")?;
-        if salida.0.len() != 3 || salida.0[0] != metas.len() || salida.0[1] < 5 {
-            return Err(format!("Salida inesperada del modelo: {:?}", salida.0));
+        if let Some(gpu) = self.gpu.as_mut() {
+            let r = gpu.ejecutar(&[metas.len(), 3, self.th, self.tw], lote).and_then(|s| s.into_iter().next().ok_or("El modelo no devolvió nada".into()));
+            match r {
+                Ok(s) if s.0.len() == 3 && s.0[0] == metas.len() && s.0[1] >= 5 => return Ok(decodificar(&s, metas, self.conf)),
+                Ok(s) => log::warn!("yolo: salida inesperada de la gráfica ({:?}); se sigue por el procesador", s.0),
+                Err(e) => log::warn!("yolo: falló la gráfica ({e}); se sigue por el procesador"),
+            }
+            // El controlador se reinició o se quedó sin memoria: el lote se
+            // repite aquí y no se vuelve a probar.
+            self.modelos = Self::sesiones_cpu(&self.ruta)?;
+            self.gpu = None;
         }
-        Ok(decodificar(salida, metas, self.conf))
+        let (forma, conf) = ([1, 3, self.th, self.tw], self.conf);
+        let tensores: Vec<&[f32]> = lote.chunks(3 * self.th * self.tw).collect();
+        if tensores.len() != metas.len() {
+            return Err(format!("Lote de {} tensores para {} fotogramas", tensores.len(), metas.len()));
+        }
+        // Cada sesión coge el siguiente fotograma que quede, de uno en uno.
+        let siguiente = AtomicUsize::new(0);
+        let mut hechos: Vec<(usize, Vec<Deteccion>)> = std::thread::scope(|s| {
+            let hilos: Vec<_> = self
+                .modelos
+                .iter_mut()
+                .map(|modelo| {
+                    let (siguiente, tensores) = (&siguiente, &tensores);
+                    s.spawn(move || {
+                        let mut suyos = Vec::new();
+                        loop {
+                            let i = siguiente.fetch_add(1, Ordering::Relaxed);
+                            let Some(tensor) = tensores.get(i) else { return Ok(suyos) };
+                            let salidas = modelo.ejecutar(&forma, tensor)?;
+                            let salida = salidas.first().ok_or("El modelo no devolvió nada")?;
+                            if salida.0.len() != 3 || salida.0[0] != 1 || salida.0[1] < 5 {
+                                return Err(format!("Salida inesperada del modelo: {:?}", salida.0));
+                            }
+                            suyos.extend(decodificar(salida, &metas[i..=i], conf).into_iter().map(|d| (i, d)));
+                        }
+                    })
+                })
+                .collect();
+            hilos.into_iter().map(|h| h.join().map_err(|_| "La inferencia se rompió".to_string())?).collect::<Result<Vec<_>, String>>()
+        })?
+        .into_iter()
+        .flatten()
+        .collect();
+        hechos.sort_unstable_by_key(|(i, _)| *i);
+        Ok(hechos.into_iter().map(|(_, d)| d).collect())
     }
 
 }
@@ -605,12 +675,13 @@ pub(crate) fn analizar(
     aviso: &mut dyn FnMut(String),
 ) -> Result<Analisis, Fallo> {
     let aj = Ajustes::de(e.var);
-    let mut det = Detector::nuevo(e.modelo, IMGSZ, CONF).map_err(Fallo::Error)?;
+    let mut det = Detector::nuevo(e.modelo, IMGSZ, CONF, (e.var)("VOD_EP").as_deref() != Some("cpu")).map_err(Fallo::Error)?;
     let nombre = e.modelo.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     aviso(format!(
-        "[YOLO] modelo={nombre} imgsz={IMGSZ} batch={LOTE} workers={HILOS} providers=['CPUExecutionProvider']"
+        "[YOLO] modelo={nombre} imgsz={IMGSZ} batch={LOTE} workers={HILOS} providers=['{}']",
+        if det.en_gpu() { "WebGpuExecutionProvider" } else { "CPUExecutionProvider" }
     ));
-    aviso("[HARDWARE] Aceleracion GPU Activa: False".into());
+    aviso(format!("[HARDWARE] Aceleracion GPU Activa: {}", if det.en_gpu() { "True" } else { "False" }));
 
     let (info, fps) = std::thread::scope(|s| {
         let fps = s.spawn(|| crate::frames::fps_del_video(e.ffmpeg, e.video));
@@ -632,12 +703,14 @@ pub(crate) fn analizar(
     let (tw, th) = det.lienzo();
     aviso(format!("[YOLO] entrada de red: {tw}x{th}"));
 
-    let filtro = filtro_muestras(paso);
+    // Los mismos bytes que por CPU, sin bajar de la gráfica los que no se usan.
+    let d = crate::frames::Descodificacion::de(e.ffmpeg, e.video);
+    let filtro = d.filtro(filtro_muestras(paso).as_deref(), crate::frames::Bajada::ComoCpu, None);
     let peticion = crate::frames::Peticion {
         video: e.video,
         // `verbose` para la cuenta final de fotogramas descodificados.
         loglevel: "verbose",
-        entrada: &[],
+        entrada: d.entrada(),
         filtro: filtro.as_deref(),
         salida: &["-fps_mode", "passthrough", "-an", "-sn", "-dn"],
         pixel: crate::frames::Pixel::Bgr24,
@@ -724,7 +797,7 @@ pub(crate) fn analizar(
                 if lleno && total > 0 {
                     let pct = fc_ultimo as f64 / total as f64 * 100.0;
                     progreso(format!("{pct:.1}").parse().unwrap_or(pct));
-                    aviso(format!("Analizando VOD (GPU): {:.1} min ({pct:.1}%)", fc_ultimo as f64 / fps / 60.0));
+                    aviso(format!("Analizando VOD: {:.1} min ({pct:.1}%)", fc_ultimo as f64 / fps / 60.0));
                 }
             }
             if parar() {
@@ -777,6 +850,14 @@ pub(crate) fn analizar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sesiones_segun_el_procesador() {
+        assert_eq!(sesiones_e_hilos(4), (1, None));
+        assert_eq!(sesiones_e_hilos(8), (2, Some(4)));
+        assert_eq!(sesiones_e_hilos(16), (4, Some(4)));
+        assert_eq!(sesiones_e_hilos(32), (4, Some(4)));
+    }
 
     #[test]
     fn lienzo_y_letterbox_como_el_script() {
@@ -925,7 +1006,7 @@ json.dump({'tw': d.tw, 'th': d.th, 'dets': dets, 'tiempos': tiempos}, open(os.pa
         let modelo = raiz.join("models").join("cursor_multi_fp32.onnx");
         let dir = std::env::temp_dir().join(format!("lr_yolo_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut det = Detector::nuevo(&modelo, 960, 0.30).unwrap();
+        let mut det = Detector::nuevo(&modelo, 960, 0.30, false).unwrap();
         for (w, h) in [(2560usize, 1440usize), (1920, 1080)] {
             let crudo = fotogramas(&ffmpeg, &raiz, &dir, w, h);
             let out = std::process::Command::new(&python)
@@ -1388,6 +1469,38 @@ json.dump({'tw': d.tw, 'th': d.th, 'dets': dets, 'tiempos': tiempos}, open(os.pa
             .status()
             .unwrap();
         assert!(st.success());
+    }
+
+    /// Analiza un vídeo de verdad, para comparar versiones y medir:
+    /// `LR_YOLO_VIDEO`, `LR_YOLO_SALIDA`, `LR_ONNX_DLL` y `LR_FFMPEG`.
+    #[test]
+    fn cursor_de_un_video() {
+        let var = |k: &str| std::env::var(k).ok();
+        let (Some(video), Some(salida), Some(dll), Some(ffmpeg)) =
+            (var("LR_YOLO_VIDEO"), var("LR_YOLO_SALIDA"), var("LR_ONNX_DLL"), var("LR_FFMPEG"))
+        else {
+            return;
+        };
+        crate::onnx::iniciar(Path::new(&dll)).unwrap();
+        let modelo = var("LR_YOLO_MODELO").map_or_else(
+            || Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("models").join("cursor_multi_fp32.onnx"),
+            Into::into,
+        );
+        let t0 = std::time::Instant::now();
+        let r = analizar(
+            &Entrada { ffmpeg: &ffmpeg, video: &video, modelo: &modelo, var: &var },
+            &|| false,
+            &mut |_| {},
+            &mut |_| {},
+            &mut |l| {
+                if l.contains("HARDWARE") {
+                    println!("{l}")
+                }
+            },
+        )
+        .unwrap();
+        println!("{} eventos en {:.2} s", r.events.len(), t0.elapsed().as_secs_f64());
+        std::fs::write(salida, json_python(&r)).unwrap();
     }
 
     /// Paridad del análisis entero con `yolo_backend.py` lanzado como lo

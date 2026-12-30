@@ -43,6 +43,11 @@ const ajustesGrabacion: Record<string, string> = {
   "Replay clip saved": "Clip de repetición guardado",
   "Reveal": "Ver en la carpeta",
   "Could not save the replay clip": "No se pudo guardar el clip de repetición",
+
+  // ajustes: análisis automático
+  "Analyze games on their own": "Analizar las partidas al terminar",
+  "After each game, reads the map, your health and the waves from the video: a few minutes in the background. It stops if another game starts.":
+    "Al acabar cada partida lee del vídeo el mapa, tu vida y las oleadas: unos minutos en segundo plano. Se para si empieza otra partida.",
 };
 
 export default ajustesGrabacion;

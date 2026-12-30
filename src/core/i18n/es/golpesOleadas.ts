@@ -9,7 +9,7 @@ const golpesOleadas: Record<string, string> = {
   "Hits you take": "Golpes que te comes",
   "the fights enemies start on you, over your last games": "las peleas que te empiezan, en tus últimas partidas",
   "A fight starts with the first hit of 5%+ of your health after 5 s without taking any, with an enemy within reach on the minimap. From the fog: no enemy was visible near you in the 4 s before. Sideways or along their line: your last move order against the closest enemy on your screen, from the health bars above the champions. Missed abilities can't be counted: nothing records them.": "Una pelea empieza con el primer golpe de un 5% de tu vida o más tras 5 s sin recibir nada, con un rival a tiro en el minimapa. De la niebla: no se veía a ningún rival cerca en los 4 s anteriores. En lateral o por su línea: tu última orden de movimiento frente al rival más cercano en tu pantalla, sacado de las barras de vida sobre los campeones. Las habilidades que te fallan no se pueden contar: nada las registra.",
-  "About 1-4 min. It also reads which enemy ability hit you when its icon is recognised.": "Tarda 1-4 min. También lee qué habilidad rival te dio cuando reconoce su icono.",
+  "About 4 min. It also reads which enemy ability hit you when its icon is recognised.": "Tarda unos 4 min. También lee qué habilidad rival te dio cuando reconoce su icono.",
   "Couldn't load this section.": "No se pudo cargar esta sección.",
   "Ended in your death": "Acabaron en tu muerte",
   "Fights started on you": "Peleas que te empezaron",

@@ -14,11 +14,11 @@ const procesadoVideo: Record<string, string> = {
     "Posiciones leídas del vídeo: los tramos de abajo están medidos, no estimados.",
   "Not available for this game: it needs the video, the detector and the Riot data.":
     "No disponible en esta partida: hacen falta el vídeo, el detector y los datos de Riot.",
-  "Without it each stretch is a lower bound: the API only gives one position per minute. Takes about two minutes and can be stopped; what it has done is kept.":
-    "Sin él cada tramo es una cota inferior: la API solo da una posición por minuto. Tarda unos dos minutos y se puede parar; lo que lleve hecho no se pierde.",
+  "Without it each stretch is a lower bound: the API only gives one position per minute. Takes about three minutes and can be stopped; what it has done is kept.":
+    "Sin él cada tramo es una cota inferior: la API solo da una posición por minuto. Tarda unos tres minutos y se puede parar; lo que lleve hecho no se pierde.",
   "Analyze the video": "Analizar el vídeo",
   "Resume analysis": "Reanudar el análisis",
-  "reading the minimap, about two minutes": "leyendo el minimapa, unos dos minutos",
+  "reading the minimap, about three minutes": "leyendo el minimapa, unos tres minutos",
   "The video analysis failed. Check the log for details.":
     "El análisis del vídeo falló. El motivo está en el registro.",
   "Stop": "Parar",

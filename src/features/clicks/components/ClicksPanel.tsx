@@ -374,7 +374,7 @@ export const ClicksPanel: React.FC = () => {
             <div className="ck-empty">
               <ScanLine size={18} aria-hidden="true" />
               <p>
-                {t("To compare you, Wardline has to read where your champion was in the video of each game (about 15 minutes per game, in the background).")}{" "}
+                {t("To compare you, Wardline has to read where your champion was in the video of each game (about 4 minutes per game, in the background).")}{" "}
                 {porLeer > 0
                   ? t("Use «Read the video» on any game in the list below.")
                   : t("None of these games can be read right now: they need the video and Riot's data.")}

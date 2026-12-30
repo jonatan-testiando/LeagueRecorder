@@ -162,7 +162,13 @@ pub(super) fn map_lol_event(
                     Some("enemy"),
                     "Destroyed an enemy tower".to_string(),
                 ),
-                None => ("TowerKill", None, "Tower destroyed".to_string()),
+                // Riot cambió los nombres y ya no traen `_T1_`/`_T2_` (en agosto de
+                // 2026 llegaban todas así). Si la tiraste tú, era del rival.
+                None => (
+                    "TowerKill",
+                    Some("enemy"),
+                    "Destroyed an enemy tower".to_string(),
+                ),
             }
         }
         "InhibKilled" => {
@@ -186,7 +192,11 @@ pub(super) fn map_lol_event(
                     Some("enemy"),
                     "Destroyed an enemy inhibitor".to_string(),
                 ),
-                None => ("InhibKill", None, "Inhibitor destroyed".to_string()),
+                None => (
+                    "InhibKill",
+                    Some("enemy"),
+                    "Destroyed an enemy inhibitor".to_string(),
+                ),
             }
         }
         "DragonKill" => {

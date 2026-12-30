@@ -12,7 +12,9 @@ pub fn get_recorder_status(state: State<'_, Arc<RecorderState>>) -> bool {
 /// de la partida con el nombre `<match_id>_clip_<mmss>.mp4`, que es el único que
 /// `get_all_clips` sabe listar.
 #[tauri::command]
-pub fn save_replay_clip(
+// `async`: guardar espera al servidor de grabación, y un comando síncrono la
+// haría en el hilo de la ventana.
+pub async fn save_replay_clip(
     app: tauri::AppHandle,
     state: State<'_, Arc<RecorderState>>,
 ) -> Result<String, String> {

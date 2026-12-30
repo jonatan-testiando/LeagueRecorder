@@ -273,6 +273,8 @@ pub fn spawn_background_monitor(
                 if lol_running && !session_active && !awaiting_new_game {
                     session_active = true;
                     active_match.en_curso.store(true, Ordering::SeqCst);
+                    // La partida manda: el análisis que se lanzó solo se aparta.
+                    crate::minimap::empieza_partida();
                     let match_id = format!("match_{}", Local::now().format("%Y%m%d_%H%M%S"));
                     println!("Detección automática: Servidor del juego detectado en el puerto 2999. Grabadora activa.");
 
@@ -905,6 +907,7 @@ async fn finalize_match(
     }
     crate::storage::check_storage_quota();
     ult_state.counting.store(false, Ordering::Relaxed);
+    crate::minimap::acaba_partida();
     if !is_auto {
         active_match.en_curso.store(false, Ordering::SeqCst);
         return;
@@ -1010,6 +1013,10 @@ async fn finalize_match(
                     let _ = tokio::task::spawn_blocking(move || crate::coach_plan::al_sincronizar(&m)).await;
                 }
                 emit_post_game(&app_for_riot, PostGame::listo(&match_id_for_riot, &r));
+                // Con los datos de Riot ya se puede medir con el vídeo.
+                if r.is_ok() {
+                    crate::minimap::analizar_sola(&app_for_riot);
+                }
                 crate::recuperacion::cerrar_sincronizacion(&match_id_for_riot, &r);
             });
 

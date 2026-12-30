@@ -23,9 +23,19 @@ use ort::value::TensorRef;
 /// Ruta de la DLL relativa a los recursos, igual que `bin/ffmpeg.exe`.
 const DLL_REL: &str = "bin/onnxruntime.dll";
 
+/// El complemento de Microsoft que ejecuta los modelos en la gráfica, sea de la
+/// marca que sea (Direct3D 12). Va junto a `onnxruntime.dll`; si no está o no
+/// hay gráfica que valga, todo sigue por el procesador.
+const DLL_GPU: &str = "onnxruntime_providers_webgpu.dll";
+const PROVEEDOR_GPU: &str = "WebGpuExecutionProvider";
+
 /// El entorno de ONNX Runtime. Solo puede haber uno por proceso, así que la
 /// primera carga que llega a la DLL fija el resultado (bueno o malo).
 static ENTORNO: OnceLock<Result<Environment, String>> = OnceLock::new();
+
+/// Dónde está [`DLL_GPU`], y si ya se registró en el entorno (una vez basta).
+static COMPLEMENTO: OnceLock<PathBuf> = OnceLock::new();
+static REGISTRO: OnceLock<Result<(), String>> = OnceLock::new();
 
 /// Ruta de la DLL empaquetada: el directorio de recursos en producción (junto
 /// al .exe), `src-tauri/bin/onnxruntime.dll` en `tauri dev`.
@@ -56,6 +66,9 @@ pub fn iniciar(ruta: &Path) -> Result<(), String> {
             .with_telemetry(false)
             .build()
             .map_err(|e| format!("No se pudo iniciar ONNX Runtime: {e}"))
+            .inspect(|_| {
+                let _ = COMPLEMENTO.set(ruta.with_file_name(DLL_GPU));
+            })
     });
     r.as_ref().map(|_| ()).map_err(Clone::clone)
 }
@@ -75,10 +88,45 @@ pub struct Modelo {
 
 /// Carga el modelo `.onnx` de `ruta`. Requiere [`iniciar`] antes.
 pub fn cargar(ruta: &Path) -> Result<Modelo, String> {
+    cargar_con_hilos(ruta, None)
+}
+
+/// [`cargar`] con los hilos de cada operación fijados, para tener varias
+/// sesiones a la vez sin que se pisen; por eso tampoco esperan girando, que
+/// quita procesador a las demás. `None`: los que elija ONNX Runtime.
+pub fn cargar_con_hilos(ruta: &Path, hilos: Option<usize>) -> Result<Modelo, String> {
     let env = entorno()?;
     let sesion = Session::builder(env)
+        .and_then(|b| match hilos {
+            Some(n) => Ok(b.with_intra_threads(n)?.with_intra_op_spinning(false)?),
+            None => Ok(b),
+        })
         .and_then(|mut b| b.commit_from_file(ruta))
         .map_err(|e| format!("No se pudo cargar el modelo {}: {e}", ruta.display()))?;
+    Ok(Modelo { sesion })
+}
+
+/// [`cargar`] en la gráfica. `Err` si no hay complemento, no hay gráfica o no
+/// puede con el modelo: quien llama sigue con [`cargar`]. El complemento se
+/// carga aquí y no en [`iniciar`]: lo que va por el procesador no lo necesita.
+pub fn cargar_en_gpu(ruta: &Path) -> Result<Modelo, String> {
+    let env = entorno()?;
+    REGISTRO
+        .get_or_init(|| {
+            let dll = COMPLEMENTO.get().filter(|p| p.is_file()).ok_or(format!("Falta {DLL_GPU}"))?;
+            env.register_ep_library("webgpu", dll).map_err(|e| format!("No se pudo cargar {DLL_GPU}: {e}"))
+        })
+        .clone()?;
+    let gpu = env
+        .devices()
+        .find(|d| {
+            d.ep().is_ok_and(|e| e == PROVEEDOR_GPU) && d.hardware_device().ty() == ort::memory::DeviceType::GPU
+        })
+        .ok_or("No hay gráfica para los modelos")?;
+    let sesion = Session::builder(env)
+        .and_then(|b| Ok(b.with_devices([gpu], None)?))
+        .and_then(|mut b| b.commit_from_file(ruta))
+        .map_err(|e| format!("No se pudo cargar el modelo {} en la gráfica: {e}", ruta.display()))?;
     Ok(Modelo { sesion })
 }
 

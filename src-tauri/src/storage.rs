@@ -589,6 +589,15 @@ pub struct AppConfig {
     /// convertir "guardar un comentario" en un error.
     #[serde(default)]
     pub backup_mirror_dir: String,
+    /// Medir la partida con su vídeo (minimapa, vida, oleadas) en cuanto Riot
+    /// la publica, sin pulsar nada. Ver `minimap::analizar_sola`.
+    #[serde(default = "default_analyze_after_game")]
+    pub analyze_after_game: bool,
+}
+
+/// Encendido también en las configuraciones ya guardadas: a mano no se hacía.
+fn default_analyze_after_game() -> bool {
+    true
 }
 
 fn default_language() -> String {
@@ -624,6 +633,7 @@ impl Default for AppConfig {
             riot_proxy_url: String::new(),
             onboarding_done: false,
             backup_mirror_dir: String::new(),
+            analyze_after_game: true,
         }
     }
 }

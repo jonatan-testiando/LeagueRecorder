@@ -265,6 +265,8 @@ export interface AppConfig {
    * viajan los metadatos (notas, comentarios, revisados), nunca los vídeos.
    */
   backup_mirror_dir: string;
+  /** Medir cada partida con su vídeo al terminar, sin pulsar nada. */
+  analyze_after_game: boolean;
 }
 
 /** Las plataformas que acepta el backend, con su etiqueta para la UI. */

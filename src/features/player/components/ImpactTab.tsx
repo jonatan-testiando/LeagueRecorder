@@ -478,7 +478,7 @@ export const ImpactTab: React.FC<ImpactTabProps> = ({ match, participants, synci
                   </div>
                   <div className="mm__row">
                     <span className="u-metric">{withPercent(Math.round(mmPct))}</span>
-                    <span className="u-meta">{t("reading the minimap, about two minutes")}</span>
+                    <span className="u-meta">{t("reading the minimap, about three minutes")}</span>
                     <Button size="sm" className="imt__stop" onClick={pararMinimapa}>
                       {t("Stop")}
                     </Button>
@@ -487,7 +487,7 @@ export const ImpactTab: React.FC<ImpactTabProps> = ({ match, participants, synci
               ) : (
                 <>
                   <p className="note">
-                    {t("Without it each stretch is a lower bound: the API only gives one position per minute. Takes about two minutes and can be stopped; what it has done is kept.")}
+                    {t("Without it each stretch is a lower bound: the API only gives one position per minute. Takes about three minutes and can be stopped; what it has done is kept.")}
                   </p>
                   <Button variant="primary" size="sm" className="imt__videoBtn" onClick={empezarMinimapa}>
                     {mmStatus.saved_progress

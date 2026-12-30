@@ -980,12 +980,14 @@ pub(crate) fn analizar(
         std::fs::create_dir_all(d).map_err(|err| FalloSnaps::Error(format!("creando {}: {err}", d.display())))?;
     }
 
-    let filtro = filtro_muestras(paso);
+    // Los mismos bytes que por CPU, sin bajar de la gráfica los que no se usan.
+    let d = crate::frames::Descodificacion::de(e.ffmpeg, e.video);
+    let filtro = d.filtro(filtro_muestras(paso).as_deref(), crate::frames::Bajada::ComoCpu, None);
     let peticion = crate::frames::Peticion {
         video: e.video,
         // `verbose` para la cuenta final de fotogramas descodificados.
         loglevel: "verbose",
-        entrada: &[],
+        entrada: d.entrada(),
         filtro: filtro.as_deref(),
         salida: &["-fps_mode", "passthrough", "-an", "-sn", "-dn"],
         pixel: crate::frames::Pixel::Bgr24,

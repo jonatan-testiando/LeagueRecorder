@@ -167,13 +167,21 @@ export function useVideoPlayback(match: MatchMetadata) {
     }
   }, []);
 
+  const inicio = match.is_vod ? 0 : match.video_offset ?? 0;
   const handleLoadedMetadata = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
     if (isFinite(v.duration) && v.duration > 0) setDuration(v.duration);
+    // La grabación empieza antes que la partida: escritorio y pantalla de carga.
+    // Se abre donde empieza el juego; lo de antes sigue ahí, tirando hacia atrás.
+    // Con un salto pedido manda el salto.
+    if (inicio > 0 && v.currentTime < 1 && useAppStore.getState().pendingSeek == null) {
+      v.currentTime = inicio;
+      setCurrentTime(inicio);
+    }
     readyForRef.current = matchIdRef.current;
     setLoadState("ready");
-  }, []);
+  }, [inicio]);
 
   const toggleFullscreen = useCallback(() => {
     const el = containerRef.current;

@@ -1019,30 +1019,6 @@ fn volcar(ruta: &Path, texto: &str) -> Result<(), String> {
     std::fs::rename(&tmp, ruta).map_err(|e| format!("escribiendo {}: {e}", ruta.display()))
 }
 
-/// `-hwaccel d3d11va` para AV1 (lo que graba libobs), CPU para el resto.
-///
-/// Medido sobre 60 s de un AV1 1440p60 con el mismo recorte y 2 fps: CPU
-/// 41,5 s, d3d11va 9,1 s. En H.264 NO: la copia GPU→CPU de cada fotograma se
-/// come la ventaja. `VOD_MINIMAP_HWACCEL=off` lo quita y otro valor lo fuerza.
-/// Igual que el de `crate::hud`.
-fn decodificacion_por_gpu(ffmpeg: &str, video: &str) -> Vec<String> {
-    let forzado = std::env::var("VOD_MINIMAP_HWACCEL").unwrap_or_default().trim().to_lowercase();
-    if forzado == "off" {
-        return Vec::new();
-    }
-    let mut cmd = std::process::Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-i", video]);
-    let Ok(info) = crate::proc::hide_console(&mut cmd).output() else { return Vec::new() };
-    if !forzado.is_empty() {
-        return vec!["-hwaccel".into(), forzado];
-    }
-    if String::from_utf8_lossy(&info.stderr).contains("Video: av1") {
-        vec!["-hwaccel".into(), "d3d11va".into()]
-    } else {
-        Vec::new()
-    }
-}
-
 /// Qué leer y adónde escribirlo: lo que se le pasaba al script.
 pub(crate) struct Lectura<'a> {
     pub ffmpeg: &'a str,
@@ -1060,6 +1036,60 @@ pub(crate) struct Lectura<'a> {
     pub yo: i32,
     /// Tu teamId: el aro azul es este.
     pub mi_equipo: i32,
+}
+
+/// El recorte del minimapa en píxeles: `(x0, y0, ancho, alto)`. `None` si
+/// queda vacío.
+///
+/// ffmpeg redondea el recorte a dimensiones pares; leer filas del ancho
+/// pedido en vez del emitido desplaza cada fila y deforma la imagen.
+fn recorte(ancho: i64, alto: i64, rect: Rect) -> Option<(i64, i64, usize, usize)> {
+    let (ww, hh) = (ancho as f64, alto as f64);
+    let (x0, y0) = ((ww * rect.0) as i64, (hh * rect.2) as i64);
+    let w = ((ww * rect.1) as i64 - x0).div_euclid(2) * 2;
+    let h = ((hh * rect.3) as i64 - y0).div_euclid(2) * 2;
+    (w > 0 && h > 0).then_some((x0, y0, w as usize, h as usize))
+}
+
+/// El filtro de ffmpeg que deja [`FPS`] recortes del minimapa por segundo.
+fn filtro_de(d: crate::frames::Descodificacion, (x0, y0, w, h): (i64, i64, usize, usize)) -> String {
+    let (elegir, recortar) = (format!("fps={}", json_float(FPS)), format!("crop={w}:{h}:{x0}:{y0}"));
+    d.filtro(Some(&elegir), crate::frames::Bajada::Nv12, Some(&recortar)).unwrap_or_default()
+}
+
+/// Fotogramas del minimapa que ffmpeg va dejando mientras el modelo procesa un
+/// lote. Sin ellos, ffmpeg se paraba en cada inferencia.
+const COLA: usize = LOTE;
+
+impl Lectura<'_> {
+    /// El recorte que se usa: el de la partida o, si no vale, el fijo.
+    fn rect_util(&self) -> Rect {
+        if rect_valido(self.rect) {
+            self.rect
+        } else {
+            log::warn!("minimapa: recorte no válido {:?}; se usa el fijo", self.rect);
+            RECT_FIJO
+        }
+    }
+
+    /// El vídeo leído de una vez para el minimapa y para otra salida (el HUD):
+    /// la descodificación es lo que cuesta, y así se hace una sola.
+    pub(crate) fn lanzar_con(
+        &self,
+        d: crate::frames::Descodificacion,
+        otra: &crate::frames::Salida,
+    ) -> std::io::Result<(crate::frames::Lector, crate::frames::Lector)> {
+        let r = recorte(self.ancho, self.alto, self.rect_util())
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "recorte vacío"))?;
+        let filtro = filtro_de(d, r);
+        let mia = crate::frames::Salida { filtro: &filtro, ancho: r.2, alto: r.3, cola: COLA };
+        crate::frames::Lector::lanzar_dos(self.ffmpeg, self.video, d.entrada(), &mia, otra, |linea| {
+            let linea = String::from_utf8_lossy(linea);
+            if !linea.trim().is_empty() {
+                log::info!("minimapa y HUD: ffmpeg: {linea}");
+            }
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -1156,30 +1186,23 @@ fn procesar_lote(
 ///   (matarlo corta la lectura).
 /// - Si ffmpeg no acaba bien, lo hecho se vuelca al parcial y es un fallo:
 ///   una lectura cortada no se guarda como análisis completo.
+/// - `lector` es el vídeo ya lanzado desde el principio
+///   ([`Lectura::lanzar_con`]); sin él se lanza aquí. No se usa si hay un
+///   parcial que retomar.
 pub(crate) fn leer_video(
     l: &Lectura,
     modelo: &mut crate::onnx::Modelo,
+    lector: Option<crate::frames::Lector>,
     parar: &dyn Fn() -> bool,
     lanzado: &mut dyn FnMut(u32),
     progreso: &mut dyn FnMut(i64),
 ) -> Result<Resumen, FalloLectura> {
-    let rect = if rect_valido(l.rect) {
-        l.rect
-    } else {
-        log::warn!("minimapa: recorte no válido {:?}; se usa el fijo", l.rect);
-        RECT_FIJO
-    };
+    let rect = l.rect_util();
     let escala = escala_minimapa(rect);
-    let (ww, hh) = (l.ancho as f64, l.alto as f64);
-    let (x0, y0) = ((ww * rect.0) as i64, (hh * rect.2) as i64);
-    // ffmpeg redondea el recorte a dimensiones pares; leer filas del ancho
-    // pedido en vez del emitido desplaza cada fila y deforma la imagen.
-    let w = ((ww * rect.1) as i64 - x0).div_euclid(2) * 2;
-    let h = ((hh * rect.3) as i64 - y0).div_euclid(2) * 2;
-    if w <= 0 || h <= 0 {
-        return Err(FalloLectura::Leer(format!("recorte vacío ({w}x{h})")));
-    }
-    let (wu, hu) = (w as usize, h as usize);
+    let Some(caja) = recorte(l.ancho, l.alto, rect) else {
+        return Err(FalloLectura::Leer("recorte vacío".into()));
+    };
+    let (_, _, wu, hu) = caja;
     let g = Geometria { ancho: wu, alto: hu, lienzo: lienzo(wu, hu), escala, radio: radio_aro(hu, escala), mi_equipo: l.mi_equipo };
 
     let mut parcial = l.salida.as_os_str().to_owned();
@@ -1196,32 +1219,36 @@ pub(crate) fn leer_video(
         return Err(FalloLectura::Parada);
     }
 
-    let mut entrada = decodificacion_por_gpu(l.ffmpeg, l.video);
-    if !entrada.is_empty() {
-        log::info!("minimapa: decodificando con {}", entrada.join(" "));
-    }
-    if desde > 0.0 {
-        entrada.extend(["-ss".to_string(), format!("{desde:.3}")]);
-    }
-    let entrada: Vec<&str> = entrada.iter().map(String::as_str).collect();
-    let filtro = format!("fps={},crop={w}:{h}:{x0}:{y0}", json_float(FPS));
-    let peticion = crate::frames::Peticion {
-        video: l.video,
-        loglevel: "error",
-        entrada: &entrada,
-        filtro: Some(&filtro),
-        salida: &[],
-        pixel: crate::frames::Pixel::Bgr24,
-        ancho: wu,
-        alto: hu,
-    };
-    let mut lector = crate::frames::Lector::lanzar(l.ffmpeg, &peticion, |linea| {
-        let linea = String::from_utf8_lossy(linea);
-        if !linea.trim().is_empty() {
-            log::info!("minimapa: ffmpeg: {linea}");
+    let mut lector = match lector.filter(|_| desde == 0.0) {
+        Some(lector) => lector,
+        None => {
+            let d = crate::frames::Descodificacion::de(l.ffmpeg, l.video);
+            log::info!("minimapa: decodificando con {d:?}");
+            let salto = format!("{desde:.3}");
+            let mut entrada = d.entrada().to_vec();
+            if desde > 0.0 {
+                entrada.extend(["-ss", &salto]);
+            }
+            let filtro = filtro_de(d, caja);
+            let peticion = crate::frames::Peticion {
+                video: l.video,
+                loglevel: "error",
+                entrada: &entrada,
+                filtro: Some(&filtro),
+                salida: &[],
+                pixel: crate::frames::Pixel::Bgr24,
+                ancho: wu,
+                alto: hu,
+            };
+            crate::frames::Lector::lanzar_con_cola(l.ffmpeg, &peticion, COLA, |linea| {
+                let linea = String::from_utf8_lossy(linea);
+                if !linea.trim().is_empty() {
+                    log::info!("minimapa: ffmpeg: {linea}");
+                }
+            })
+            .map_err(FalloLectura::Lanzar)?
         }
-    })
-    .map_err(FalloLectura::Lanzar)?;
+    };
     if let Some(pid) = lector.id() {
         lanzado(pid);
     }
@@ -1245,7 +1272,7 @@ pub(crate) fn leer_video(
         if lote.len() >= LOTE {
             let hechas = salida.len();
             salida.extend(procesar_lote(&lote, &tiempos, &g, modelo).map_err(FalloLectura::Leer)?);
-            lote.clear();
+            lote.drain(..).for_each(|b| lector.devolver(b));
             tiempos.clear();
             if let Some(dur) = l.duracion.filter(|d| *d > 0.0) {
                 let pct = ((100.0 * (desde + idx as f64 / FPS) / dur) as i64).min(99);
@@ -1428,6 +1455,8 @@ pub fn cancelar(match_id: &str) {
         t.cancelado = true;
         Some(t.pid)
     });
+    // Si el HUD se está leyendo con el mismo ffmpeg, para con él.
+    crate::hud::parar_compartida(match_id);
     let Some(pid) = pid.filter(|p| *p != 0) else {
         return;
     };
@@ -1447,7 +1476,7 @@ pub fn cancelar(match_id: &str) {
 /// Existe porque la presión absorbida solo se MIDE en las partidas con
 /// minimapa procesado; en el resto se estima con la API, que medido contra el
 /// vídeo solo acierta la mitad de los episodios. Procesar de una en una desde el
-/// reproductor (unos 4 min cada una en AV1) dejaba 12 de 26 partidas del usuario sin
+/// reproductor dejaba 12 de 26 partidas del usuario sin
 /// medir. El lote las encadena: una a la vez, porque dos pasadas en paralelo se
 /// pelean por la misma GPU y el mismo disco sin terminar antes.
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -1466,6 +1495,51 @@ fn lote() -> &'static std::sync::Mutex<Option<Lote>> {
 }
 
 static LOTE_PARAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// El lote en marcha lo lanzó la app, no el usuario: se aparta si hay partida.
+static LOTE_SOLO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static EN_PARTIDA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Las que han fallado en esta sesión: el análisis automático no las reintenta
+/// tras cada partida (a mano sí se puede).
+fn fallidas() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static F: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    F.get_or_init(Default::default)
+}
+
+/// Mide con el vídeo la partida que acaba de terminar y las que quedaron
+/// pendientes, sin que nadie lo pida. A mano no se hacía: 0 de 35 partidas.
+///
+/// Con una partida en marcha no empieza, y si empieza una se para
+/// ([`empieza_partida`]): el juego necesita la máquina. Lo hecho se conserva y
+/// sigue al acabar la siguiente.
+pub fn analizar_sola(app: &tauri::AppHandle) {
+    use std::sync::atomic::Ordering::SeqCst;
+    if !crate::storage::load_config().analyze_after_game || EN_PARTIDA.load(SeqCst) {
+        return;
+    }
+    if let Err(e) = lanzar(app, true) {
+        log::warn!("minimapa: no se pudo analizar sola la partida: {e}");
+    }
+    // Pudo empezar otra entre la comprobación y el lanzamiento.
+    if EN_PARTIDA.load(SeqCst) {
+        empieza_partida();
+    }
+}
+
+/// Empieza una partida: el lote que se lanzó solo se para. El del usuario no.
+pub fn empieza_partida() {
+    use std::sync::atomic::Ordering::SeqCst;
+    EN_PARTIDA.store(true, SeqCst);
+    if LOTE_SOLO.load(SeqCst) && estado_lote().is_some_and(|l| l.activo) {
+        log::info!("minimapa: empieza una partida; el análisis automático se para");
+        // Parar llama a `taskkill` y lo espera: fuera del hilo del monitor.
+        std::thread::spawn(parar_lote);
+    }
+}
+
+pub fn acaba_partida() {
+    EN_PARTIDA.store(false, std::sync::atomic::Ordering::SeqCst);
+}
 
 /// Partidas propias y sincronizadas que se pueden procesar y aún no lo están,
 /// de la más nueva a la más vieja.
@@ -1505,10 +1579,18 @@ pub fn estado_lote() -> Option<Lote> {
 
 /// Lanza el lote con todas las pendientes. Si ya hay uno en marcha, lo devuelve.
 pub fn lanzar_lote(app: &tauri::AppHandle) -> Result<Lote, String> {
+    lanzar(app, false)
+}
+
+fn lanzar(app: &tauri::AppHandle, solo: bool) -> Result<Lote, String> {
     use tauri::Emitter;
     {
         let l = lote().lock().map_err(|_| "estado interno corrupto")?;
         if let Some(l) = l.as_ref().filter(|l| l.activo) {
+            // Pedido a mano, el que iba solo pasa a ser del usuario.
+            if !solo {
+                LOTE_SOLO.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
             return Ok(l.clone());
         }
     }
@@ -1525,6 +1607,12 @@ pub fn lanzar_lote(app: &tauri::AppHandle) -> Result<Lote, String> {
             ids.push(id);
         }
     }
+    if solo {
+        if let Ok(f) = fallidas().lock() {
+            ids.retain(|id| !f.contains(id));
+        }
+    }
+    LOTE_SOLO.store(solo, std::sync::atomic::Ordering::SeqCst);
     let inicial = Lote { total: ids.len(), activo: !ids.is_empty(), ..Default::default() };
     *lote().lock().map_err(|_| "estado interno corrupto")? = Some(inicial.clone());
     if ids.is_empty() {
@@ -1549,7 +1637,7 @@ pub fn lanzar_lote(app: &tauri::AppHandle) -> Result<Lote, String> {
             }
             publicar(&app);
             if !(ruta(&id).exists() && es_actual(&id)) {
-                let lanzado = spawn_processing(&app, &id).is_ok();
+                let lanzado = procesar_en_hilo(&app, &id, false).is_ok();
                 // Espera a que termine (el hilo de `spawn_processing` se quita del
                 // registro al acabar, bien o mal).
                 while lanzado
@@ -1573,7 +1661,7 @@ pub fn lanzar_lote(app: &tauri::AppHandle) -> Result<Lote, String> {
             // Las barras sobre los campeones, en las peleas y las pulsaciones:
             // va detrás del HUD porque las peleas salen de él.
             if !LOTE_PARAR.load(std::sync::atomic::Ordering::SeqCst) && crate::barras::falta(&app, &id) {
-                if let Err(e) = crate::barras::procesar(&app, &id) {
+                if let Err(e) = crate::barras::procesar(&app, &id, &|| LOTE_PARAR.load(std::sync::atomic::Ordering::SeqCst)) {
                     log::warn!("lote: barras de {id}: {e}");
                 }
             }
@@ -1588,6 +1676,9 @@ pub fn lanzar_lote(app: &tauri::AppHandle) -> Result<Lote, String> {
                         l.hechas += 1;
                     } else if !parado {
                         l.fallidas += 1;
+                        if let Ok(mut f) = fallidas().lock() {
+                            f.insert(id.clone());
+                        }
                     }
                 }
             }
@@ -1633,9 +1724,8 @@ pub fn cancelar_todo() {
 
 /// Lanza el procesado del vídeo de una partida para extraer posiciones densas.
 ///
-/// Tarda minutos por partida (medido con el script: 2m09s sobre una de 28 min
-/// por CPU; descodificar el vídeo es lo que más pesa), así que va en un hilo
-/// aparte y avisa del avance por el evento `minimap_progress` (0-100, y -1 si
+/// Tarda minutos por partida (descodificar el vídeo es casi todo), así que va
+/// en un hilo aparte y avisa del avance por el evento `minimap_progress` (0-100, y -1 si
 /// falla).
 ///
 /// **Ya no se dispara solo.** Antes lo lanzaba el abrir la pestaña de Impacto, y
@@ -1650,7 +1740,17 @@ pub fn cancelar_todo() {
 /// abarataba el modelo (4,2 s → 0,2 s por 320 fotogramas), no la descodificación
 /// del vídeo, que es casi todo el tiempo, y sólo existía en la máquina de
 /// desarrollo. Ya no hay Python que elegir.
+///
+/// Si a la partida también le falta el HUD (`crate::hud`), se lee en la misma
+/// pasada, y con él las barras de las peleas: descodificar el vídeo dos veces
+/// costaba el doble.
 pub fn spawn_processing(app: &tauri::AppHandle, match_id: &str) -> Result<(), String> {
+    procesar_en_hilo(app, match_id, true)
+}
+
+/// `con_barras`: al acabar, leer también las barras si el HUD ha salido de
+/// esta pasada. El lote no lo pide porque las lee él.
+fn procesar_en_hilo(app: &tauri::AppHandle, match_id: &str, con_barras: bool) -> Result<(), String> {
     if ruta(match_id).exists() && es_actual(match_id) {
         return Ok(()); // ya procesada con el detector actual
     }
@@ -1766,7 +1866,40 @@ pub fn spawn_processing(app: &tauri::AppHandle, match_id: &str) -> Result<(), St
         let mut progreso = |pct: i64| {
             let _ = app.emit("minimap_progress", (id.clone(), pct as f64));
         };
-        let r = leer_video(&lectura, &mut modelo, &parar, &mut lanzado, &mut progreso);
+        // El HUD, en la misma pasada si también falta. Con un parcial del
+        // minimapa no: la lectura no empieza por el principio.
+        let encargo = (!ruta_parcial(&id).exists() && crate::hud::falta(&app, &id))
+            .then(|| crate::hud::encargar(&app, &id).inspect_err(|e| log::warn!("hud: {id}: {e}")).ok().flatten())
+            .flatten();
+        let mut hud = None;
+        let mut lector = None;
+        if let Some(encargo) = encargo {
+            let d = crate::frames::Descodificacion::de(&ffmpeg, &video);
+            let filtro = encargo.filtro(d);
+            match lectura.lanzar_con(d, &encargo.salida(&filtro)) {
+                Ok((del_minimapa, del_hud)) => {
+                    log::info!("minimapa: {id} en la misma lectura que el HUD ({d:?})");
+                    lector = Some(del_minimapa);
+                    let app = app.clone();
+                    hud = Some(std::thread::spawn(move || encargo.leer(&app, Some(del_hud))));
+                }
+                Err(e) => log::warn!("minimapa: {id}: no se pudo leer junto al HUD ({e}); van por separado"),
+            }
+        }
+        let r = leer_video(&lectura, &mut modelo, lector, &parar, &mut lanzado, &mut progreso);
+        // El HUD acaba con el mismo ffmpeg. Se espera antes de dar la partida
+        // por terminada: el lote mira entonces qué le falta.
+        let hud_leido = hud.is_some_and(|h| match h.join() {
+            Ok(Ok(())) => true,
+            Ok(Err(e)) => {
+                log::warn!("hud: {id}: {e}");
+                false
+            }
+            Err(_) => {
+                log::error!("hud: pánico leyendo {id}");
+                false
+            }
+        });
 
         let cancelado = en_curso()
             .lock()
@@ -1812,6 +1945,9 @@ pub fn spawn_processing(app: &tauri::AppHandle, match_id: &str) -> Result<(), St
             "minimap_progress",
             (id.clone(), if ok { 100.0 } else { -1.0 }),
         );
+        if con_barras && hud_leido {
+            crate::hud::barras_detras(&app, &id);
+        }
         }));
         if r.is_err() {
             log::error!("minimapa: pánico procesando {id_guardia}");
@@ -2070,7 +2206,21 @@ mod tests {
             mi_equipo: var("LR_MM_EQUIPO").map_or(100, |v| v.parse().unwrap()),
         };
         let mut avances = Vec::new();
-        let r = leer_video(&lectura, &mut m, &|| false, &mut |_| {}, &mut |p| avances.push(p));
+        // Con `LR_MM_CON_HUD`, las dos lecturas en la misma pasada, como la app
+        // (y las variables de `hud_de_un_video`).
+        let (mut lector, mut hud) = (None, None);
+        if var("LR_MM_CON_HUD").is_some() {
+            let d = crate::frames::Descodificacion::de(&ffmpeg, &video);
+            let (filtro, ancho, alto, cola) = crate::hud::tests::salida_de_prueba(d);
+            let (del_minimapa, del_hud) =
+                lectura.lanzar_con(d, &crate::frames::Salida { filtro: &filtro, ancho, alto, cola }).unwrap();
+            lector = Some(del_minimapa);
+            hud = Some(std::thread::spawn(move || crate::hud::tests::leer_de_prueba(Some(del_hud))));
+        }
+        let r = leer_video(&lectura, &mut m, lector, &|| false, &mut |_| {}, &mut |p| avances.push(p));
+        if let Some(h) = hud {
+            assert!(h.join().unwrap());
+        }
         println!("{r:?} en {:.2} s; avance {avances:?}", inicio.elapsed().as_secs_f64());
         assert!(r.is_ok());
     }
@@ -2110,6 +2260,7 @@ mod tests {
         let r = leer_video(
             &lectura,
             &mut m,
+            None,
             &|| {
                 leidos.set(leidos.get() + 1);
                 leidos.get() > 3
@@ -2124,6 +2275,7 @@ mod tests {
         let r = leer_video(
             &lectura,
             &mut m,
+            None,
             &|| false,
             &mut |p| {
                 std::thread::spawn(move || {

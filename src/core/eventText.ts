@@ -227,6 +227,14 @@ export function describeEventFull(ev: MatchEvent, t: Translate): EventText {
     if (ev.type === "HordeKill") return { text: objectiveLine(t, ev.subtype, t("Void Grubs"), stolen), isLegacy: false };
   }
 
+  // Las estructuras no traen actor ni víctima: el tipo y el bando lo dicen todo.
+  if (ev.type === "TowerKill" && ev.subtype !== "plate") {
+    return { text: ev.subtype === "ally" ? t("You lost a tower") : t("Enemy tower destroyed"), isLegacy: false };
+  }
+  if (ev.type === "InhibKill") {
+    return { text: ev.subtype === "ally" ? t("You lost an inhibitor") : t("Enemy inhibitor destroyed"), isLegacy: false };
+  }
+
   // Sucesos sin datos que componer: la frase del backend ya está en inglés
   // desde el cambio, y en español en las partidas viejas.
   return { text: ev.description, isLegacy: !structured && ev.description.length > 0 };

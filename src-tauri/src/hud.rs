@@ -8,7 +8,7 @@
 //!
 //! Va en el mismo lote que el minimapa ([`crate::minimap::lanzar_lote`]): son
 //! dos pasadas sobre el mismo vídeo y las dos esperan a lo mismo (vídeo y datos
-//! de Riot). Una partida de 27 min en AV1 1440p tarda ~4 min; en H.264 1080p,
+//! de Riot). Una partida de 27 min en AV1 1440p tarda ~2 min; en H.264 1080p,
 //! ~1-2 min.
 //!
 //! Los iconos de los rivales salen de CommunityDragon (`hud/icons2d`, los que
@@ -100,10 +100,20 @@ pub fn vida(raw: &str) -> Option<(f64, Vec<i32>)> {
     (v.hud_ok >= LEGIBLE && v.fps > 0.0).then_some((v.fps, v.hp))
 }
 
-/// Lecturas en marcha, por partida: el PID de su ffmpeg (0 hasta que se lanza)
-/// y si se ha pedido parar.
-fn en_curso() -> &'static std::sync::Mutex<std::collections::HashMap<String, (u32, bool)>> {
-    static M: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (u32, bool)>>> =
+/// Una lectura en marcha.
+#[derive(Default)]
+struct EnCurso {
+    /// PID de su ffmpeg: 0 hasta que se lanza, y siempre si es del minimapa.
+    pid: u32,
+    /// Se ha pedido parar.
+    parada: bool,
+    /// Sale del ffmpeg del minimapa (`crate::minimap`): para con él.
+    compartida: bool,
+}
+
+/// Lecturas en marcha, por partida.
+fn en_curso() -> &'static std::sync::Mutex<std::collections::HashMap<String, EnCurso>> {
+    static M: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, EnCurso>>> =
         std::sync::OnceLock::new();
     M.get_or_init(Default::default)
 }
@@ -629,27 +639,6 @@ fn json_texto(s: &str) -> String {
     o
 }
 
-/// `-hwaccel d3d11va` para AV1 (lo que graba libobs), CPU para el resto, como
-/// `decodificacion_por_gpu` del script: `VOD_MINIMAP_HWACCEL=off` lo quita y
-/// otro valor lo fuerza.
-fn decodificacion_por_gpu(ffmpeg: &str, video: &str) -> Vec<String> {
-    let forzado = std::env::var("VOD_MINIMAP_HWACCEL").unwrap_or_default().trim().to_lowercase();
-    if forzado == "off" {
-        return Vec::new();
-    }
-    let mut cmd = std::process::Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-i", video]);
-    let Ok(info) = crate::proc::hide_console(&mut cmd).output() else { return Vec::new() };
-    if !forzado.is_empty() {
-        return vec!["-hwaccel".into(), forzado];
-    }
-    if String::from_utf8_lossy(&info.stderr).contains("Video: av1") {
-        vec!["-hwaccel".into(), "d3d11va".into()]
-    } else {
-        Vec::new()
-    }
-}
-
 /// Qué leer y adónde escribirlo: los argumentos del script.
 pub(crate) struct Lectura<'a> {
     pub ffmpeg: &'a str,
@@ -684,18 +673,27 @@ pub(crate) struct Resumen {
     pub efectos: usize,
 }
 
+/// El filtro de ffmpeg que deja [`FPS`] recortes del HUD por segundo.
+fn filtro_de(d: crate::frames::Descodificacion, g: &Geometria) -> String {
+    let (x0, y0, w, h) = g.recorte;
+    let (elegir, recortar) = (format!("fps={FPS:?}"), format!("crop={w}:{h}:{x0}:{y0}"));
+    d.filtro(Some(&elegir), crate::frames::Bajada::Nv12, Some(&recortar)).unwrap_or_default()
+}
+
 /// Lee el HUD de un vídeo y deja `hud_vida.json` en `l.salida` (por un
 /// `.tmp`, como el script). `parar` se mira en cada fotograma; `lanzado`
 /// recibe el PID de ffmpeg (matarlo corta la lectura) y `progreso` el
-/// porcentaje cada 80 fotogramas y 100 al acabar.
+/// porcentaje cada 80 fotogramas y 100 al acabar. `lector` es el vídeo ya
+/// lanzado (el que comparte con el minimapa); sin él se lanza aquí.
 pub(crate) fn leer_video(
     l: &Lectura,
+    lector: Option<crate::frames::Lector>,
     parar: &dyn Fn() -> bool,
     lanzado: &mut dyn FnMut(u32),
     progreso: &mut dyn FnMut(i64),
 ) -> Result<Resumen, FalloLectura> {
     let g = geometria(l.ancho, l.alto, l.escala_hud);
-    let (rx0, ry0, w, h) = g.recorte;
+    let (_, _, w, h) = g.recorte;
     let rivales: Vec<String> = l.rivales.split(',').map(str::trim).filter(|r| !r.is_empty()).map(str::to_lowercase).collect();
     let iconos = match l.iconos {
         Some(dir) if !rivales.is_empty() => cargar_iconos(dir, &rivales),
@@ -706,30 +704,35 @@ pub(crate) fn leer_video(
         return Err(FalloLectura::Parada);
     }
 
-    let gpu = decodificacion_por_gpu(l.ffmpeg, l.video);
-    let entrada: Vec<&str> = gpu.iter().map(String::as_str).collect();
-    let filtro = format!("fps={FPS:?},crop={w}:{h}:{rx0}:{ry0}");
     let (wu, hu) = (w.max(0) as usize, h.max(0) as usize);
-    let peticion = crate::frames::Peticion {
-        video: l.video,
-        loglevel: "error",
-        entrada: &entrada,
-        filtro: Some(&filtro),
-        salida: &[],
-        pixel: crate::frames::Pixel::Bgr24,
-        ancho: wu,
-        alto: hu,
-    };
-    let mut lector = crate::frames::Lector::lanzar(l.ffmpeg, &peticion, |linea| {
-        let linea = String::from_utf8_lossy(linea);
-        if !linea.trim().is_empty() {
-            log::info!("hud: ffmpeg: {linea}");
+    let mut lector = match lector {
+        Some(lector) => lector,
+        None => {
+            let d = crate::frames::Descodificacion::de(l.ffmpeg, l.video);
+            let filtro = filtro_de(d, &g);
+            let peticion = crate::frames::Peticion {
+                video: l.video,
+                loglevel: "error",
+                entrada: d.entrada(),
+                filtro: Some(&filtro),
+                salida: &[],
+                pixel: crate::frames::Pixel::Bgr24,
+                ancho: wu,
+                alto: hu,
+            };
+            let lector = crate::frames::Lector::lanzar(l.ffmpeg, &peticion, |linea| {
+                let linea = String::from_utf8_lossy(linea);
+                if !linea.trim().is_empty() {
+                    log::info!("hud: ffmpeg: {linea}");
+                }
+            })
+            .map_err(FalloLectura::Lanzar)?;
+            if let Some(pid) = lector.id() {
+                lanzado(pid);
+            }
+            lector
         }
-    })
-    .map_err(FalloLectura::Lanzar)?;
-    if let Some(pid) = lector.id() {
-        lanzado(pid);
-    }
+    };
 
     let mut vidas: Vec<i64> = Vec::new();
     let mut efectos: Vec<(f64, String, f64)> = Vec::new();
@@ -839,17 +842,37 @@ pub(crate) fn leer_video(
     Ok(Resumen { lecturas: vidas.len(), con_barra, efectos: efectos.len() })
 }
 
-/// Lee el HUD de una partida. Bloquea hasta que termina: el lote la llama
-/// desde su hilo, y `procesar_en_hilo` desde uno propio.
-pub fn procesar(app: &tauri::AppHandle, match_id: &str) -> Result<(), String> {
-    use tauri::Emitter;
+/// La lectura del HUD de una partida, ya apuntada como en curso y con lo que
+/// hace falta para empezar. Al soltarla deja de estar en curso.
+pub(crate) struct Encargo {
+    id: String,
+    ffmpeg: String,
+    video: String,
+    ancho: i64,
+    alto: i64,
+    duracion: Option<f64>,
+    /// Los rivales con iconos bajados, separados por comas.
+    rivales: String,
+    escala: f64,
+    /// Sustituye a uno leído con otra escala: las barras salieron de sus
+    /// peleas (ver `crate::barras::falta`) y se vuelven a leer detrás.
+    rehacer: bool,
+}
 
-    if al_dia(match_id) {
-        return Ok(());
+impl Drop for Encargo {
+    fn drop(&mut self) {
+        if let Ok(mut c) = en_curso().lock() {
+            c.remove(&self.id);
+        }
     }
-    // Uno leído con otra escala se sustituye; las barras salieron de sus
-    // peleas (ver `crate::barras::falta`) y se vuelven a leer detrás.
-    let rehacer = ruta(match_id).exists();
+}
+
+/// Prepara la lectura del HUD de una partida: la apunta y baja los iconos de
+/// los rivales. `None` si ya está leído o leyéndose.
+pub(crate) fn encargar(app: &tauri::AppHandle, match_id: &str) -> Result<Option<Encargo>, String> {
+    if al_dia(match_id) {
+        return Ok(None);
+    }
     let meta = crate::storage::get_match_metadata(match_id).map_err(|_| "No se encuentra la partida.")?;
     if !Path::new(&meta.video_path).exists() {
         return Err("El vídeo de esta partida ya no está.".into());
@@ -857,11 +880,21 @@ pub fn procesar(app: &tauri::AppHandle, match_id: &str) -> Result<(), String> {
     {
         let mut c = en_curso().lock().map_err(|_| "estado interno corrupto")?;
         if c.contains_key(match_id) {
-            return Ok(());
+            return Ok(None);
         }
-        c.insert(match_id.to_string(), (0, false));
+        c.insert(match_id.to_string(), EnCurso::default());
     }
-    let soltar = || en_curso().lock().ok().and_then(|mut c| c.remove(match_id));
+    let mut e = Encargo {
+        id: match_id.to_string(),
+        ffmpeg: crate::proc::ffmpeg(app),
+        video: meta.video_path.clone(),
+        ancho: 1920,
+        alto: 1080,
+        duracion: None,
+        rivales: String::new(),
+        escala: escala_de(&meta),
+        rehacer: ruta(match_id).exists(),
+    };
 
     let rivales = rivales(match_id);
     let con_iconos: Vec<String> = tauri::async_runtime::block_on(async {
@@ -873,65 +906,128 @@ pub fn procesar(app: &tauri::AppHandle, match_id: &str) -> Result<(), String> {
         }
         v
     });
+    e.rivales = con_iconos.join(",");
 
-    let ffmpeg = crate::proc::ffmpeg(app);
-    let (w, h, dur) =
-        crate::proc::video_info(&ffmpeg, &meta.video_path).unwrap_or((1920.0, 1080.0, None));
+    let (w, h, dur) = crate::proc::video_info(&e.ffmpeg, &e.video).unwrap_or((1920.0, 1080.0, None));
+    (e.ancho, e.alto) = (w as i64, h as i64);
     let duracion = dur.unwrap_or(meta.game_duration as f64 + meta.video_offset.unwrap_or(0.0));
-    let (dir, lista, salida) = (dir_iconos(), con_iconos.join(","), ruta(match_id));
-    let lectura = Lectura {
-        ffmpeg: &ffmpeg,
-        video: &meta.video_path,
-        salida: &salida,
-        ancho: w as i64,
-        alto: h as i64,
-        // Con dos decimales, como se le pasaba al script.
-        duracion: format!("{duracion:.2}").parse().ok(),
-        iconos: (!con_iconos.is_empty()).then_some(dir.as_path()),
-        rivales: &lista,
-        escala_hud: escala_de(&meta),
-    };
+    // Con dos decimales, como se le pasaba al script.
+    e.duracion = format!("{duracion:.2}").parse().ok();
+    Ok(Some(e))
+}
 
-    log::info!("hud: leyendo el vídeo de {match_id}");
-    let parar = || en_curso().lock().ok().and_then(|m| m.get(match_id).map(|t| t.1)).unwrap_or(false);
-    let mut lanzado = |pid: u32| {
-        if let Some(t) = en_curso().lock().ok().as_mut().and_then(|c| c.get_mut(match_id)) {
-            t.0 = pid;
-        }
-    };
-    let mut progreso = |pct: i64| {
-        let _ = app.emit("hud_progress", (match_id.to_string(), pct as f64));
-    };
-    let r = leer_video(&lectura, &parar, &mut lanzado, &mut progreso);
-    let cancelado = soltar().map(|t| t.1).unwrap_or(false);
-    if let Err(FalloLectura::Lanzar(e)) = &r {
-        return Err(format!("No se pudo lanzar el lector del HUD: {e}"));
+impl Encargo {
+    fn geometria(&self) -> Geometria {
+        geometria(self.ancho, self.alto, self.escala)
     }
-    let ok = r.is_ok() && ruta(match_id).exists();
-    let _ = app.emit("hud_progress", (match_id.to_string(), if ok { 100.0 } else { -1.0 }));
-    if cancelado {
-        return Err("Parada.".into());
+
+    pub(crate) fn filtro(&self, d: crate::frames::Descodificacion) -> String {
+        filtro_de(d, &self.geometria())
     }
-    match r {
-        Ok(res) if ok => {
-            log::info!(
-                "hud: {match_id} leída: {} lecturas, barra en el {:.0}%, {} efectos identificados",
-                res.lecturas,
-                100.0 * res.con_barra,
-                res.efectos
-            );
-            if rehacer {
-                let _ = std::fs::remove_file(crate::barras::ruta(match_id));
+
+    /// Lo que hay que pedirle a ffmpeg para leerlo junto a otra cosa.
+    pub(crate) fn salida<'a>(&self, filtro: &'a str) -> crate::frames::Salida<'a> {
+        let (_, _, w, h) = self.geometria().recorte;
+        // Un segundo por adelantado, para no frenar al minimapa.
+        crate::frames::Salida { filtro, ancho: w.max(0) as usize, alto: h.max(0) as usize, cola: FPS as usize }
+    }
+
+    /// Lee el HUD y lo guarda. Bloquea hasta que termina. `lector` es el vídeo
+    /// ya lanzado por el minimapa, o nada para leerlo por su cuenta.
+    pub(crate) fn leer(self, app: &tauri::AppHandle, lector: Option<crate::frames::Lector>) -> Result<(), String> {
+        use tauri::Emitter;
+
+        let match_id = self.id.as_str();
+        if lector.is_some() {
+            if let Some(t) = en_curso().lock().ok().as_mut().and_then(|c| c.get_mut(match_id)) {
+                t.compartida = true;
             }
-            Ok(())
         }
-        Ok(_) => Err("No se pudo leer el HUD del vídeo.".into()),
-        Err(FalloLectura::Parada) => Err("Parada.".into()),
-        Err(FalloLectura::Leer(e)) => {
-            log::warn!("hud: falló {match_id}: {e}");
-            Err("No se pudo leer el HUD del vídeo.".into())
+        let (dir, salida) = (dir_iconos(), ruta(match_id));
+        let lectura = Lectura {
+            ffmpeg: &self.ffmpeg,
+            video: &self.video,
+            salida: &salida,
+            ancho: self.ancho,
+            alto: self.alto,
+            duracion: self.duracion,
+            iconos: (!self.rivales.is_empty()).then_some(dir.as_path()),
+            rivales: &self.rivales,
+            escala_hud: self.escala,
+        };
+
+        log::info!("hud: leyendo el vídeo de {match_id}");
+        let parada = || en_curso().lock().ok().and_then(|m| m.get(match_id).map(|t| t.parada)).unwrap_or(false);
+        let mut lanzado = |pid: u32| {
+            if let Some(t) = en_curso().lock().ok().as_mut().and_then(|c| c.get_mut(match_id)) {
+                t.pid = pid;
+            }
+        };
+        // Con el minimapa, el avance que se ve es el suyo: es la misma lectura.
+        let compartida = lector.is_some();
+        let mut progreso = |pct: i64| {
+            if !compartida {
+                let _ = app.emit("hud_progress", (match_id.to_string(), pct as f64));
+            }
+        };
+        let r = leer_video(&lectura, lector, &parada, &mut lanzado, &mut progreso);
+        let cancelado = parada();
+        if let Err(FalloLectura::Lanzar(e)) = &r {
+            return Err(format!("No se pudo lanzar el lector del HUD: {e}"));
         }
-        Err(FalloLectura::Lanzar(e)) => Err(format!("No se pudo lanzar el lector del HUD: {e}")),
+        let ok = r.is_ok() && ruta(match_id).exists();
+        if ok || !compartida {
+            let _ = app.emit("hud_progress", (match_id.to_string(), if ok { 100.0 } else { -1.0 }));
+        }
+        if cancelado {
+            return Err("Parada.".into());
+        }
+        match r {
+            Ok(res) if ok => {
+                log::info!(
+                    "hud: {match_id} leída: {} lecturas, barra en el {:.0}%, {} efectos identificados",
+                    res.lecturas,
+                    100.0 * res.con_barra,
+                    res.efectos
+                );
+                if self.rehacer {
+                    let _ = std::fs::remove_file(crate::barras::ruta(match_id));
+                }
+                Ok(())
+            }
+            Ok(_) => Err("No se pudo leer el HUD del vídeo.".into()),
+            Err(FalloLectura::Parada) => Err("Parada.".into()),
+            Err(FalloLectura::Leer(e)) => {
+                log::warn!("hud: falló {match_id}: {e}");
+                Err("No se pudo leer el HUD del vídeo.".into())
+            }
+            Err(FalloLectura::Lanzar(e)) => Err(format!("No se pudo lanzar el lector del HUD: {e}")),
+        }
+    }
+}
+
+/// Lee el HUD de una partida. Bloquea hasta que termina: el lote la llama
+/// desde su hilo, y `read_match_hud` desde uno propio.
+pub fn procesar(app: &tauri::AppHandle, match_id: &str) -> Result<(), String> {
+    match encargar(app, match_id)? {
+        Some(e) => e.leer(app, None),
+        None => Ok(()),
+    }
+}
+
+/// Con las peleas ya sabidas, las barras sobre los campeones en ellas (la
+/// línea de fuego). Al acabar se avisa otra vez para que la sección se
+/// refresque con ella. Bloquea.
+pub(crate) fn barras_detras(app: &tauri::AppHandle, match_id: &str) {
+    use tauri::Emitter;
+    if !crate::barras::falta(app, match_id) {
+        return;
+    }
+    match crate::barras::procesar(app, match_id, &|| false) {
+        Ok(()) => {
+            let _ = app.emit("hud_progress", (match_id.to_string(), 100.0));
+        }
+        Err(e) => log::warn!("barras: {match_id}: {e}"),
     }
 }
 
@@ -943,11 +1039,21 @@ pub fn procesar(app: &tauri::AppHandle, match_id: &str) -> Result<(), String> {
 pub fn cancelar(match_id: &str) {
     let pid = en_curso().lock().ok().and_then(|mut m| {
         let t = m.get_mut(match_id)?;
-        t.1 = true;
-        Some(t.0)
+        t.parada = true;
+        Some(t.pid)
     });
     if let Some(pid) = pid.filter(|p| *p != 0) {
         matar(pid);
+    }
+}
+
+/// Marca como parada la lectura que comparte ffmpeg con el minimapa, si la
+/// hay: la para quien lo mata a él. Una lectura propia sigue.
+pub(crate) fn parar_compartida(match_id: &str) {
+    if let Ok(mut m) = en_curso().lock() {
+        if let Some(t) = m.get_mut(match_id).filter(|t| t.compartida) {
+            t.parada = true;
+        }
     }
 }
 
@@ -977,28 +1083,17 @@ pub async fn read_match_hud(app: tauri::AppHandle, match_id: String) -> Result<(
         return Err("Esta partida no tiene con qué: falta el vídeo o los datos de Riot.".into());
     }
     std::thread::spawn(move || {
-        use tauri::Emitter;
         if let Err(e) = procesar(&app, &match_id) {
             log::warn!("hud: {match_id}: {e}");
             return;
         }
-        // Con las peleas ya sabidas, las barras sobre los campeones en ellas
-        // (la línea de fuego). Al acabar se avisa otra vez para que la
-        // sección se refresque con ella.
-        if crate::barras::falta(&app, &match_id) {
-            match crate::barras::procesar(&app, &match_id) {
-                Ok(()) => {
-                    let _ = app.emit("hud_progress", (match_id.clone(), 100.0));
-                }
-                Err(e) => log::warn!("barras: {match_id}: {e}"),
-            }
-        }
+        barras_detras(&app, &match_id);
     });
     Ok(())
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// GlobalScale 0 (el de esta máquina) deja la geometría tal cual; el
@@ -1158,29 +1253,44 @@ mod tests {
     /// `LR_HUD_DURACION`.
     #[test]
     fn hud_de_un_video() {
-        let (Ok(video), Ok(salida), Ok(wh), Ok(ffmpeg)) =
-            (std::env::var("LR_HUD_VIDEO"), std::env::var("LR_HUD_SALIDA"), std::env::var("LR_HUD_WH"), std::env::var("LR_FFMPEG"))
-        else {
-            return;
-        };
+        if std::env::var("LR_HUD_VIDEO").is_ok() && std::env::var("LR_MM_CON_HUD").is_err() {
+            assert!(leer_de_prueba(None));
+        }
+    }
+
+    /// La salida del HUD para leerlo junto al minimapa, con las variables de
+    /// `hud_de_un_video`: filtro, ancho, alto y cola.
+    pub(crate) fn salida_de_prueba(d: crate::frames::Descodificacion) -> (String, usize, usize, usize) {
+        let wh = std::env::var("LR_HUD_WH").unwrap();
         let (w, h) = wh.split_once('x').unwrap();
-        let iconos = std::env::var("LR_HUD_ICONOS").ok();
-        let rivales = std::env::var("LR_HUD_RIVALES").unwrap_or_default();
+        let escala = std::env::var("LR_HUD_ESCALA").ok().and_then(|e| e.parse().ok()).unwrap_or(1.0);
+        let g = geometria(w.parse().unwrap(), h.parse().unwrap(), escala);
+        let (_, _, w, h) = g.recorte;
+        (filtro_de(d, &g), w as usize, h as usize, FPS as usize)
+    }
+
+    pub(crate) fn leer_de_prueba(lector: Option<crate::frames::Lector>) -> bool {
+        let var = |k: &str| std::env::var(k).ok();
+        let (video, salida, wh, ffmpeg) =
+            (var("LR_HUD_VIDEO").unwrap(), var("LR_HUD_SALIDA").unwrap(), var("LR_HUD_WH").unwrap(), var("LR_FFMPEG").unwrap());
+        let (w, h) = wh.split_once('x').unwrap();
+        let iconos = var("LR_HUD_ICONOS");
+        let rivales = var("LR_HUD_RIVALES").unwrap_or_default();
         let lectura = Lectura {
             ffmpeg: &ffmpeg,
             video: &video,
             salida: Path::new(&salida),
             ancho: w.parse().unwrap(),
             alto: h.parse().unwrap(),
-            duracion: std::env::var("LR_HUD_DURACION").ok().and_then(|d| d.parse().ok()),
+            duracion: var("LR_HUD_DURACION").and_then(|d| d.parse().ok()),
             iconos: iconos.as_deref().map(Path::new),
             rivales: &rivales,
-            escala_hud: std::env::var("LR_HUD_ESCALA").ok().and_then(|e| e.parse().ok()).unwrap_or(1.0),
+            escala_hud: var("LR_HUD_ESCALA").and_then(|e| e.parse().ok()).unwrap_or(1.0),
         };
         let inicio = std::time::Instant::now();
-        let r = leer_video(&lectura, &|| false, &mut |_| {}, &mut |_| {});
-        println!("{r:?} en {:.2} s", inicio.elapsed().as_secs_f64());
-        assert!(r.is_ok());
+        let r = leer_video(&lectura, lector, &|| false, &mut |_| {}, &mut |_| {});
+        println!("hud {r:?} en {:.2} s", inicio.elapsed().as_secs_f64());
+        r.is_ok()
     }
 
     /// Parar a media lectura corta el bucle enseguida (y `Lector` mata a
@@ -1210,6 +1320,7 @@ mod tests {
         let inicio = std::time::Instant::now();
         let r = leer_video(
             &lectura,
+            None,
             &|| {
                 leidos.set(leidos.get() + 1);
                 leidos.get() > 3
@@ -1227,6 +1338,7 @@ mod tests {
         let inicio = std::time::Instant::now();
         let r = leer_video(
             &lectura,
+            None,
             &|| false,
             &mut |p| {
                 std::thread::spawn(move || {

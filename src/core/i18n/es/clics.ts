@@ -140,8 +140,8 @@ const clics: Record<string, string> = {
     "Frente a DOPA · el ángulo de 45°",
   "DOPA Tools only counts a movement order as good if it sends your champion along one of the four diagonals, with 18° of margin on each side. Your right clicks in fights are judged the same way here, measured from where your champion was in the video, not from the centre of the screen: your camera is unlocked and the centre isn't you.":
     "DOPA Tools solo da por buena una orden de movimiento si lleva a tu campeón por una de las cuatro diagonales, con 18° de margen a cada lado. Aquí se juzgan igual tus clics derechos en las peleas, medidos desde donde estaba tu campeón en el vídeo y no desde el centro de la pantalla: tu cámara va suelta y el centro no eres tú.",
-  "To compare you, Wardline has to read where your champion was in the video of each game (about 15 minutes per game, in the background).":
-    "Para compararte, Wardline tiene que leer dónde estaba tu campeón en el vídeo de cada partida (unos 15 minutos por partida, en segundo plano).",
+  "To compare you, Wardline has to read where your champion was in the video of each game (about 4 minutes per game, in the background).":
+    "Para compararte, Wardline tiene que leer dónde estaba tu campeón en el vídeo de cada partida (unos 4 minutos por partida, en segundo plano).",
   "Use «Read the video» on any game in the list below.":
     "Usa «Leer el vídeo» en cualquier partida de la lista de abajo.",
   "None of these games can be read right now: they need the video and Riot's data.":

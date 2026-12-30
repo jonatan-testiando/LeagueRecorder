@@ -26,7 +26,7 @@ npm install
 
 # Binarios pesados que no van en git (una vez):
 ./scripts/fetch-ffmpeg.ps1                    # -> src-tauri/bin/ffmpeg.exe
-./scripts/fetch-onnxruntime.ps1               # -> src-tauri/bin/onnxruntime.dll
+./scripts/fetch-onnxruntime.ps1               # -> src-tauri/bin/onnxruntime.dll y el complemento de la gráfica
 ./leaguerec-obs/scripts/build-obs.ps1         # compila OBS (30-60 min la primera vez)
 ./leaguerec-obs/scripts/build-server.ps1
 ./leaguerec-obs/scripts/assemble-runtime.ps1  # -> src-tauri/obs-runtime/

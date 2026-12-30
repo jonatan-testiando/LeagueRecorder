@@ -37,11 +37,23 @@ const kindOf = (ev: MatchEvent): string | null => {
       // confundirlas haría desaparecer la placa por culpa de la torre de al lado.
       return ev.subtype === "plate" ? "plate" : "tower";
     case "InhibKill":
-      return "tower";
+      return "inhib";
     default:
       return null;
   }
 };
+
+/**
+ * Una estructura es siempre del rival. Las dos fuentes solo guardan las que
+ * tiraste tú o ayudaste a tirar, y una propia no se puede tirar.
+ *
+ * Hace falta decirlo porque ninguna lo dice bien: el directo dejó de traer el
+ * bando en el nombre de la torre (desde agosto de 2026 llegan todas sin
+ * `subtype`) y el marcador de Riot no lo trae. Leído como «aliada», una torre
+ * que tiraste salía como perdida.
+ */
+const conBando = (ev: MatchEvent): MatchEvent =>
+  (ev.type === "TowerKill" || ev.type === "InhibKill") && !ev.subtype ? { ...ev, subtype: "enemy" } : ev;
 
 /** Marcador de la Timeline de Riot → suceso, con el mismo vocabulario que el directo. */
 const fromMarker = (tm: TimelineMarker): MatchEvent | null => {
@@ -77,9 +89,10 @@ const fromMarker = (tm: TimelineMarker): MatchEvent | null => {
     case "grubs":
       return ev("HordeKill", "ally");
     case "tower":
-      return ev("TowerKill", "ally");
+      return ev("TowerKill", "enemy");
     case "plate":
-      return ev("TowerKill", "plate");
+      // El backend guarda aquí también los inhibidores: los distingue la frase.
+      return tm.description === "Estructura abatida" ? ev("InhibKill", "enemy") : ev("TowerKill", "plate");
     default:
       // 'gank_attempt' es materia prima del widget de ganks (una marca por minuto
       // de presencia en línea), no un suceso que pintar.
@@ -117,7 +130,7 @@ export function individualEvents(
   markers: TimelineMarker[] = []
 ): MatchEvent[] {
   const live = withoutDuplicates(
-    events.filter((e) => e.type !== "GameStart" && e.type !== "GameEnd")
+    events.filter((e) => e.type !== "GameStart" && e.type !== "GameEnd").map(conBando)
   );
 
   // Emparejamiento 1:1 con el directo: un marcador se descarta solo si consume

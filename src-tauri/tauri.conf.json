@@ -43,6 +43,8 @@
     "resources": {
       "bin/ffmpeg.exe": "bin/ffmpeg.exe",
       "bin/onnxruntime.dll": "bin/onnxruntime.dll",
+      "bin/onnxruntime_providers_webgpu.dll": "bin/onnxruntime_providers_webgpu.dll",
+      "bin/dxcompiler.dll": "bin/dxcompiler.dll",
       "obs-runtime": "obs-runtime",
       "../models/minimap_icons.onnx": "models/minimap_icons.onnx",
       "../models/cursor_multi_fp32.onnx": "models/cursor_multi_fp32.onnx"

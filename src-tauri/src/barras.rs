@@ -19,6 +19,7 @@
 //! se escalan con `mouse_space_w/h`, asumiendo el juego a pantalla completa
 //! (como en todas las grabaciones del usuario).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::cv::{cierre_horizontal_bit, clasificar, componentes, hsv_en, Hsv};
@@ -564,7 +565,12 @@ pub(crate) enum FalloLectura {
     Lanzar(std::io::Error),
     /// Falló la lectura de los fotogramas o no se pudo escribir el resultado.
     Leer(String),
+    /// Se pidió parar: no se escribe nada.
+    Parada,
 }
+
+/// Ventanas que se leen a la vez.
+const A_LA_VEZ: usize = 4;
 
 /// Lee las barras de un vídeo `ancho × alto` en las `ventanas` (segundos de
 /// vídeo) y las deja en `salida`. Cada ventana es un ffmpeg con `-ss`; si uno
@@ -577,24 +583,26 @@ pub(crate) fn leer_video(
     salida: &std::path::Path,
     ancho: i64,
     alto: i64,
+    parar: &(dyn Fn() -> bool + Sync),
 ) -> Result<(usize, usize), FalloLectura> {
     if ancho <= 0 || alto <= 0 {
         return Err(FalloLectura::Leer(format!("tamaño vacío ({ancho}x{alto})")));
     }
     let (w, h) = (ancho as usize, alto as usize);
-    let filtro = format!("fps={FPS:?}");
-    let mut frames = Vec::new();
-    let mut buf = Vec::new();
-    for &[t0, t1] in ventanas {
+    // Fotogramas enteros, pero sólo se bajan de la gráfica los elegidos.
+    let d = crate::frames::Descodificacion::de(ffmpeg, video);
+    let filtro = d.filtro(Some(&format!("fps={FPS:?}")), crate::frames::Bajada::ComoCpu, None).unwrap_or_default();
+    let leer_ventana = |[t0, t1]: [f64; 2], buf: &mut Vec<u8>| -> Result<Vec<Frame>, FalloLectura> {
         // `max(0.0, t0)` y `max(0.05, t1 - t0)` de Python: el primero si el
         // segundo no es mayor.
         let desde = if t0 > 0.0 { t0 } else { 0.0 };
         let dur = if t1 - t0 > 0.05 { t1 - t0 } else { 0.05 };
         let (ss, t) = (format!("{desde:.3}"), format!("{dur:.3}"));
+        let entrada = [d.entrada(), &["-ss", &ss]].concat();
         let peticion = crate::frames::Peticion {
             video,
             loglevel: "error",
-            entrada: &["-ss", &ss],
+            entrada: &entrada,
             filtro: None,
             salida: &["-t", &t, "-vf", &filtro],
             pixel: crate::frames::Pixel::Bgr24,
@@ -602,21 +610,57 @@ pub(crate) fn leer_video(
             alto: h,
         };
         let mut lector = crate::frames::Lector::lanzar(ffmpeg, &peticion, |_| {}).map_err(FalloLectura::Lanzar)?;
-        let mut k = 0usize;
+        let mut leidos = Vec::new();
         loop {
-            match lector.siguiente(&mut buf) {
+            // Al volver, `lector` se suelta y cierra su ffmpeg.
+            if parar() {
+                return Err(FalloLectura::Parada);
+            }
+            match lector.siguiente(buf) {
                 Ok(true) => {}
                 Ok(false) => break,
                 Err(e) => return Err(FalloLectura::Leer(format!("leyendo fotogramas: {e}"))),
             }
-            frames.push(Frame { t: redondear(desde + k as f64 / FPS, 3), bars: barras_de(&buf, w, h) });
-            k += 1;
+            leidos.push(Frame { t: redondear(desde + leidos.len() as f64 / FPS, 3), bars: barras_de(buf, w, h) });
         }
         // Como el script, que no miraba el código de salida: lo leído vale.
         if let Err(e) = lector.terminar() {
             log::debug!("barras: esperando a ffmpeg: {e}");
         }
-    }
+        Ok(leidos)
+    };
+
+    // Son cientos de ventanas cortas, y en cada una se va más tiempo en
+    // arrancar ffmpeg y saltar que en leer: varias a la vez, y luego en orden.
+    let siguiente = AtomicUsize::new(0);
+    let mut partes = std::thread::scope(|s| {
+        let hilos: Vec<_> = (0..A_LA_VEZ.min(ventanas.len()))
+            .map(|_| {
+                s.spawn(|| {
+                    let (mut suyas, mut buf) = (Vec::new(), Vec::new());
+                    loop {
+                        let i = siguiente.fetch_add(1, Ordering::Relaxed);
+                        let Some(v) = ventanas.get(i) else { return Ok(suyas) };
+                        match leer_ventana(*v, &mut buf) {
+                            Ok(f) => suyas.push((i, f)),
+                            Err(e) => {
+                                // Con una rota no hay resultado: que las demás no sigan.
+                                siguiente.store(ventanas.len(), Ordering::Relaxed);
+                                return Err(e);
+                            }
+                        }
+                    }
+                })
+            })
+            .collect();
+        let mut partes = Vec::new();
+        for h in hilos {
+            partes.extend(h.join().map_err(|_| FalloLectura::Leer("la lectura se rompió".into()))??);
+        }
+        Ok(partes)
+    })?;
+    partes.sort_unstable_by_key(|(i, _)| *i);
+    let frames: Vec<Frame> = partes.into_iter().flat_map(|(_, f)| f).collect();
     let n = frames.len();
     let n_barras = frames.iter().map(|f| f.bars.len()).sum();
     let json = BarrasJson { v: 1, width: ancho, height: alto, frames };
@@ -639,8 +683,9 @@ pub fn falta(_app: &tauri::AppHandle, match_id: &str) -> bool {
             .unwrap_or(false)
 }
 
-/// Lee las barras en las ventanas de una partida. Bloquea (1-3 min).
-pub fn procesar(app: &tauri::AppHandle, match_id: &str) -> Result<(), String> {
+/// Lee las barras en las ventanas de una partida. Bloquea (cerca de un minuto),
+/// salvo que `parar` diga que se deje.
+pub fn procesar(app: &tauri::AppHandle, match_id: &str, parar: &(dyn Fn() -> bool + Sync)) -> Result<(), String> {
     if ruta(match_id).exists() {
         return Ok(());
     }
@@ -649,11 +694,12 @@ pub fn procesar(app: &tauri::AppHandle, match_id: &str) -> Result<(), String> {
     let v = ventanas(&aperturas, &meta);
     let ffmpeg = crate::proc::ffmpeg(app);
     let (w, h, _) = crate::proc::video_info(&ffmpeg, &meta.video_path).unwrap_or((1920.0, 1080.0, None));
-    match leer_video(&ffmpeg, &meta.video_path, &v, &ruta(match_id), w as i64, h as i64) {
+    match leer_video(&ffmpeg, &meta.video_path, &v, &ruta(match_id), w as i64, h as i64, parar) {
         Ok((n, n_barras)) => {
             log::info!("barras: {match_id}: {n} fotogramas en {} ventanas, {n_barras} barras", v.len());
             Ok(())
         }
+        Err(FalloLectura::Parada) => Err("Parada.".into()),
         Err(FalloLectura::Leer(e)) => {
             log::warn!("barras: falló {match_id}: {e}");
             Err("No se pudieron leer las barras de vida.".into())
@@ -843,9 +889,16 @@ mod tests {
         };
         let v: Vec<[f64; 2]> = serde_json::from_str(&std::fs::read_to_string(ventanas).unwrap()).unwrap();
         let (w, h) = wh.split_once('x').unwrap();
-        let r = leer_video(&ffmpeg, &video, &v, std::path::Path::new(&salida), w.parse().unwrap(), h.parse().unwrap());
+        let r = leer_video(&ffmpeg, &video, &v, std::path::Path::new(&salida), w.parse().unwrap(), h.parse().unwrap(), &|| false);
         println!("{r:?}");
         assert!(r.is_ok());
+
+        // Parar a medias (empieza una partida) no deja fichero.
+        let otra = std::path::PathBuf::from(format!("{salida}.parada"));
+        let vistos = AtomicUsize::new(0);
+        let parar = || vistos.fetch_add(1, Ordering::Relaxed) > 20;
+        let r = leer_video(&ffmpeg, &video, &v, &otra, w.parse().unwrap(), h.parse().unwrap(), &parar);
+        assert!(matches!(r, Err(FalloLectura::Parada)) && !otra.exists());
     }
 
     #[test]

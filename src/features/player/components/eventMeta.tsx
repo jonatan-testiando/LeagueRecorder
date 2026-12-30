@@ -190,6 +190,9 @@ export function eventMeta(ev: MatchEvent, iconSize: number = 18): EvMeta {
     case "HordeKill":
       return { icon: <IconGrubs size={size} />, color: objColor(ev.subtype, C_OBJECTIVE), label: "Void Grubs", tone: objTone(ev.subtype), category: "objectives" };
     case "TowerKill":
+      // Una placa es oro, no una torre caída: neutra, y fuera de la tira (ver `sideOfEvent`).
+      if (ev.subtype === "plate")
+        return { icon: <IconTower size={size} />, color: C_NEUTRAL, label: "Plate", tone: "neutral", category: "structures" };
       return { icon: <IconTower size={size} />, color: structColor(ev.subtype), label: "Tower", tone: structTone(ev.subtype), category: "structures" };
     case "InhibKill":
       return { icon: <IconInhib size={size} />, color: structColor(ev.subtype), label: "Inhibitor", tone: structTone(ev.subtype), category: "structures" };
@@ -260,6 +263,7 @@ export function markOf(ev: MatchEvent): { shape: MarkShape; tone: MarkTone } {
  * con esto los sucesos que enseña el reproductor.
  */
 export function sideOfEvent(ev: MatchEvent): "for" | "against" | null {
+  if (ev.subtype === "plate") return null;
   switch (eventMeta(ev, 11).category) {
     case "kills":
     case "assists":

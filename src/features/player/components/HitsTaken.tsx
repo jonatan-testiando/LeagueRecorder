@@ -133,7 +133,7 @@ export const HitsTaken: React.FC<Props> = ({ matchId, onOpenMap }) => {
           <span>{t("Read every hit you take from your health bar in the video.")}</span>
           <button type="button" className="btn btn--ghost btn--sm" onClick={empezar}>{t("Read the video")}</button>
         </div>
-        <p className="ht-read__note">{t("About 1-4 min. It also reads which enemy ability hit you when its icon is recognised.")}</p>
+        <p className="ht-read__note">{t("About 4 min. It also reads which enemy ability hit you when its icon is recognised.")}</p>
         {error && <p className="ht-read__note ht-read__note--err">{error}</p>}
       </div>
     );

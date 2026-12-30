@@ -598,7 +598,10 @@ pub(crate) fn leer_video(
     let peticion = crate::frames::Peticion {
         video,
         loglevel: "info",
-        entrada: &["-skip_frame", "nokey"],
+        // `-discard` y no `-skip_frame`: éste lo aplica el descodificador, y
+        // libaom (el AV1 de los ffmpeg sin libdav1d) no le hace caso; se leían
+        // los 60 fotogramas por segundo, en 20 minutos y no en segundos.
+        entrada: &["-discard", "nokey"],
         filtro: Some(&filtro),
         salida: &["-fps_mode", "passthrough"],
         pixel: crate::frames::Pixel::Bgr24,

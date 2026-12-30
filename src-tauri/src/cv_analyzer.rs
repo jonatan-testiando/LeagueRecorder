@@ -102,7 +102,7 @@ async fn analizar_yolo(
     video_path: String,
     modelo: PathBuf,
 ) -> Result<(Vec<MouseEventData>, f64, String), String> {
-    let _ = app.emit("vod_progress", "Iniciando análisis YOLO (CPU)...");
+    let _ = app.emit("vod_progress", "Iniciando análisis YOLO...");
     let ffmpeg = crate::proc::ffmpeg(app);
     let app_hilo = app.clone();
     // El PID que se guarda es el del ffmpeg que lee el vídeo: `cancel_vod` lo
